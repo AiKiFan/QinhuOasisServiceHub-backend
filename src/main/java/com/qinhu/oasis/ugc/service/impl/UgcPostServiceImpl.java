@@ -98,11 +98,8 @@ public class UgcPostServiceImpl implements UgcPostService {
     @Transactional(rollbackFor = Exception.class)
     public PostDetailVO updateByUser(Long postId, Long userId, CreatePostReq req) {
         UgcPost existing = getOwnedPost(postId, userId);
-        if (PostStatus.PUBLISHED == existing.getStatus()) {
-            throw new BizException(ResultCode.FORBIDDEN, "已发布的攻略不可编辑内容，请先下架后再修改");
-        }
         if (!existing.getPostType().equals(req.getPostType())) {
-            throw new BizException(ResultCode.PARAM_ERROR, "攻略类型不允许修改");
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
         }
 
         existing.setTitle(req.getTitle());
@@ -111,11 +108,11 @@ public class UgcPostServiceImpl implements UgcPostService {
         existing.setContent(req.getContent());
         existing.setCoverImg(req.getCoverImg());
         existing.setImages(req.getImages() == null ? null : JSONUtil.toJsonStr(req.getImages()));
+        existing.setStatus(resolveUpdatedStatus(existing.getPostType(), existing.getStatus()));
         ugcPostMapper.updateByUserId(existing);
         return getPostDetail(postId);
     }
 
-    @Override
     public PageResult<PostListVO> listMyPosts(Long userId, int page, int size) {
         int offset = (page - 1) * size;
         long total = ugcPostMapper.countMyPosts(userId);
@@ -225,6 +222,17 @@ public class UgcPostServiceImpl implements UgcPostService {
         }
         return isReviewEnabled() ? PostStatus.REVIEWING : PostStatus.PUBLISHED;
     }
+
+    /**
+     * 计算内容更新后的状态：草稿保持草稿，其余状态按当前审核开关重新进入审核流程。
+     */
+    private Integer resolveUpdatedStatus(Integer postType, Integer currentStatus) {
+        if (PostStatus.DRAFT == currentStatus) {
+            return PostStatus.DRAFT;
+        }
+        return resolveInitialStatus(postType);
+    }
+
 
     /**
      * 查询并校验攻略归属，管理员可代管。

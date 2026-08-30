@@ -121,6 +121,7 @@
             content = #{content},
             cover_img = #{coverImg},
             images = #{images},
+            status = #{status},
             update_time = NOW()
         WHERE id = #{id}
           AND user_id = #{userId}
