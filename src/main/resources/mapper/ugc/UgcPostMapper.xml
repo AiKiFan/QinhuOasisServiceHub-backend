@@ -89,6 +89,10 @@
         UPDATE ugc_post SET comment_count = comment_count + 1 WHERE id = #{id} AND deleted = 0
     </update>
 
+    <update id="decrementCommentCount">
+        UPDATE ugc_post SET comment_count = GREATEST(comment_count - 1, 0) WHERE id = #{id} AND deleted = 0
+    </update>
+
     <select id="selectAllForCleanup" resultType="com.qinhu.oasis.ugc.entity.UgcPost">
         SELECT * FROM ugc_post
         WHERE deleted = 0

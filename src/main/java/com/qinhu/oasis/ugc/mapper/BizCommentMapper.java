@@ -73,4 +73,12 @@ public interface BizCommentMapper {
      * @return 总条数
      */
     long countByTarget(@Param("targetId") Long targetId, @Param("targetType") int targetType);
+
+    int softDeleteByUser(@Param("id") Long id, @Param("userId") Long userId);
+
+    int deleteRepliesByParent(@Param("parentId") Long parentId, @Param("userId") Long userId);
+
+    BizComment selectPostCommentById(@Param("id") Long id);
+
+    List<CommentVO> selectRepliesByRootIds(@Param("rootIds") List<Long> rootIds);
 }

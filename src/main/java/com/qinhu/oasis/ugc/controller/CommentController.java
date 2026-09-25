@@ -12,6 +12,8 @@ import com.qinhu.oasis.ugc.service.BizCommentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -64,5 +66,19 @@ public class CommentController {
             throw new BizException(ResultCode.UNAUTHORIZED, i18nUtil.msg(ResultCode.UNAUTHORIZED));
         }
         return Result.ok(bizCommentService.createComment(req, userId));
+    }
+
+    @DeleteMapping("/{id}")
+    public Result<Void> deleteComment(@PathVariable Long id) {
+        bizCommentService.deleteComment(id, requireLogin());
+        return Result.ok(null);
+    }
+
+    private Long requireLogin() {
+        Long userId = LoginUser.getUserId();
+        if (userId == null) {
+            throw new BizException(ResultCode.UNAUTHORIZED, i18nUtil.msg(ResultCode.UNAUTHORIZED));
+        }
+        return userId;
     }
 }

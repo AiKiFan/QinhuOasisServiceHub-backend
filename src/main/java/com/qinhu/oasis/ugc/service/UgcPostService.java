@@ -40,4 +40,6 @@ public interface UgcPostService {
     boolean setReviewEnabled(boolean enabled);
 
     boolean toggleLike(Long postId, Long userId);
+
+    boolean likedByUser(Long postId, Long userId);
 }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonRawValue;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 评价/评论视图对象
@@ -17,9 +18,10 @@ public class CommentVO {
     private Long id;
     private Long userId;
     /** 评论者昵称 */
-    private String authorNickname;
+    private String userNickname;
     /** 评论者头像 URL */
-    private String authorAvatar;
+    private String userAvatar;
+    private Long replyToUserId;
     private String content;
     /** 评分（1-5星，目标为餐厅/服务时有效） */
     private Integer rating;
@@ -31,5 +33,8 @@ public class CommentVO {
     private Integer likeCount;
     /** 父评论 ID（一级评论时为 null） */
     private Long parentId;
+    private String replyToNickname;
     private LocalDateTime createTime;
+    private List<CommentVO> replies;
+    private Integer replyCount;
 }

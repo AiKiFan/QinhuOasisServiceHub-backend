@@ -42,6 +42,9 @@ public class CreateCommentReq {
     /** 父评论 ID（回复楼层时传入） */
     private Long parentId;
 
+    /** 被回复用户 ID */
+    private Long replyToUserId;
+
     /** 关联订单 ID（对服务/车位评价时必填） */
     private Long orderId;
 }

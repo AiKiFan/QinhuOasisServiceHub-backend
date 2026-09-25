@@ -22,7 +22,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * 评价/评论业务服务实现
@@ -57,8 +61,9 @@ public class BizCommentServiceImpl implements BizCommentService {
             }
         }
 
-        BizComment existing = bizCommentMapper.selectByUserAndTarget(
-                userId, req.getTargetId(), req.getTargetType());
+        BizComment existing = CommentTargetType.POST == req.getTargetType()
+                ? null
+                : bizCommentMapper.selectByUserAndTarget(userId, req.getTargetId(), req.getTargetType());
 
         boolean isNew = (existing == null);
         if (isNew) {
@@ -70,7 +75,8 @@ public class BizCommentServiceImpl implements BizCommentService {
             comment.setContent(req.getContent());
             comment.setRating(req.getRating());
             comment.setImages(req.getImages() != null ? JSONUtil.toJsonStr(req.getImages()) : null);
-            comment.setParentId(req.getParentId());
+            comment.setParentId(resolveRootParentId(req));
+            comment.setReplyToUserId(req.getReplyToUserId());
             comment.setOrderId(req.getOrderId());
             comment.setStatus(COMMENT_STATUS_NORMAL);
             bizCommentMapper.insert(comment);
@@ -161,6 +167,54 @@ public class BizCommentServiceImpl implements BizCommentService {
         int offset = (page - 1) * size;
         long total = bizCommentMapper.countByTarget(targetId, targetType);
         List<CommentVO> list = bizCommentMapper.selectByTarget(targetId, targetType, offset, size);
+        if (CommentTargetType.POST == targetType && !list.isEmpty()) {
+            List<Long> rootIds = list.stream().map(CommentVO::getId).toList();
+            Map<Long, List<CommentVO>> repliesByRoot = new HashMap<>();
+            for (CommentVO reply : bizCommentMapper.selectRepliesByRootIds(rootIds)) {
+                repliesByRoot.computeIfAbsent(reply.getParentId(), key -> new ArrayList<>()).add(reply);
+            }
+            for (CommentVO root : list) {
+                List<CommentVO> replies = repliesByRoot.getOrDefault(root.getId(), List.of());
+                root.setReplies(replies);
+                root.setReplyCount(replies.size());
+            }
+        }
         return PageResult.of(total, list);
+    }
+
+    /** 将多级回复归属到一级评论，同时保留实际回复对象。 */
+    private Long resolveRootParentId(CreateCommentReq req) {
+        if (CommentTargetType.POST != req.getTargetType() || req.getParentId() == null) {
+            return req.getParentId();
+        }
+        BizComment target = bizCommentMapper.selectPostCommentById(req.getParentId());
+        if (target == null || !Objects.equals(target.getTargetId(), req.getTargetId())) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
+        Long rootId = target.getId();
+        while (target.getParentId() != null) {
+            target = bizCommentMapper.selectPostCommentById(target.getParentId());
+            if (target == null || !Objects.equals(target.getTargetId(), req.getTargetId())) {
+                throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+            }
+            rootId = target.getId();
+        }
+        return rootId;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteComment(Long commentId, Long userId) {
+        BizComment comment = bizCommentMapper.selectPostCommentById(commentId);
+        if (comment == null || !userId.equals(comment.getUserId())) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        if (comment.getParentId() == null) {
+            bizCommentMapper.deleteRepliesByParent(commentId, userId);
+        }
+        if (bizCommentMapper.softDeleteByUser(commentId, userId) <= 0) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        ugcPostMapper.decrementCommentCount(comment.getTargetId());
     }
 }

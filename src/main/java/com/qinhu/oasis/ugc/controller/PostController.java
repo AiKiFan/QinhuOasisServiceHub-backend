@@ -144,6 +144,11 @@ public class PostController {
         return Result.ok(Map.of("liked", ugcPostService.toggleLike(id, requireLogin())));
     }
 
+    @GetMapping("/{id}/like-status")
+    public Result<Map<String, Boolean>> likeStatus(@PathVariable Long id) {
+        return Result.ok(Map.of("liked", ugcPostService.likedByUser(id, requireLogin())));
+    }
+
     /** 兼容旧管理端列表路径：/api/posts/admin */
     @GetMapping("/admin")
     public Result<PageResult<PostListVO>> legacyAdminList(

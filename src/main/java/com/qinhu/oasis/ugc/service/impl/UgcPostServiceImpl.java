@@ -198,6 +198,13 @@ public class UgcPostServiceImpl implements UgcPostService {
         return true;
     }
 
+    @Override
+    public boolean likedByUser(Long postId, Long userId) {
+        PostDetailVO detail = ugcPostMapper.selectDetailById(postId);
+        ensureCanView(detail);
+        return ugcLikeMapper.selectByUserAndTarget(userId, postId, LikeTargetType.POST) != null;
+    }
+
     /**
      * 校验发布类型，官方攻略仅管理员可发布。
      */

@@ -11,27 +11,44 @@
                 #{images}, #{parentId}, #{replyToUserId}, #{orderId})
     </insert>
 
-    <!-- 查询一级评论列表（parent_id IS NULL，LEFT JOIN sys_user 获取作者信息） -->
+    <!-- 查询攻略一级评论；回复由服务层按一级评论组装 -->
     <select id="selectByTarget" resultType="com.qinhu.oasis.ugc.dto.CommentVO">
         SELECT c.id,
                c.user_id,
-               u.nickname AS author_nickname,
-               u.avatar   AS author_avatar,
+               u.nickname AS user_nickname,
+               u.avatar   AS user_avatar,
                c.content,
                c.rating,
                c.images,
                c.like_count,
                c.parent_id,
+               c.reply_to_user_id,
+               reply_user.nickname AS reply_to_nickname,
                c.create_time
         FROM biz_comment c
                  LEFT JOIN sys_user u ON c.user_id = u.id
+                 LEFT JOIN sys_user reply_user ON c.reply_to_user_id = reply_user.id
         WHERE c.deleted = 0
           AND c.status = 1
           AND c.target_id = #{targetId}
           AND c.target_type = #{targetType}
           AND c.parent_id IS NULL
-        ORDER BY c.create_time DESC
+        ORDER BY c.id DESC
         LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="selectRepliesByRootIds" resultType="com.qinhu.oasis.ugc.dto.CommentVO">
+        SELECT c.id, c.user_id, u.nickname AS user_nickname, u.avatar AS user_avatar,
+               c.content, c.rating, c.images, c.like_count, c.parent_id,
+               c.reply_to_user_id, reply_user.nickname AS reply_to_nickname, c.create_time
+        FROM biz_comment c
+                 LEFT JOIN sys_user u ON c.user_id = u.id
+                 LEFT JOIN sys_user reply_user ON c.reply_to_user_id = reply_user.id
+        WHERE c.deleted = 0 AND c.status = 1 AND c.parent_id IN
+        <foreach collection="rootIds" item="rootId" open="(" separator="," close=")">
+            #{rootId}
+        </foreach>
+        ORDER BY c.parent_id ASC, c.id ASC
     </select>
 
     <select id="countByTarget" resultType="long">
@@ -44,7 +61,7 @@
           AND parent_id IS NULL
     </select>
 
-    <!-- 根据用户+目标查询已有评论（用于去重） -->
+    <!-- 根据用户+目标查询已有评价（餐厅、译员评价仍复用原记录） -->
     <select id="selectByUserAndTarget" resultType="com.qinhu.oasis.ugc.entity.BizComment">
         SELECT * FROM biz_comment
         WHERE deleted = 0
@@ -64,6 +81,33 @@
             images = #{images},
             update_time = NOW()
         WHERE id = #{id}
+    </update>
+
+    <update id="softDeleteByUser">
+        UPDATE biz_comment
+        SET deleted = 1,
+            update_time = NOW()
+        WHERE id = #{id}
+          AND user_id = #{userId}
+          AND deleted = 0
+          AND target_type = 2
+    </update>
+
+    <select id="selectPostCommentById" resultType="com.qinhu.oasis.ugc.entity.BizComment">
+        SELECT id, user_id, target_id, target_type, parent_id
+        FROM biz_comment
+        WHERE id = #{id}
+          AND target_type = 2
+          AND deleted = 0
+    </select>
+
+    <update id="deleteRepliesByParent">
+        UPDATE biz_comment
+        SET deleted = 1,
+            update_time = NOW()
+        WHERE parent_id = #{parentId}
+          AND target_type = 2
+          AND deleted = 0
     </update>
 
     <!-- 统计目标的有效评论平均分 -->

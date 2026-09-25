@@ -32,4 +32,6 @@ public interface BizCommentService {
      * @return 分页结果
      */
     PageResult<CommentVO> listComments(Long targetId, Integer targetType, int page, int size);
+
+    void deleteComment(Long commentId, Long userId);
 }

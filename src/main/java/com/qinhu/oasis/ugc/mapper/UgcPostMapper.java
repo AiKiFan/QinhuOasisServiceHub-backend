@@ -91,6 +91,8 @@ public interface UgcPostMapper {
      */
     int incrementCommentCount(@Param("id") Long id);
 
+    int decrementCommentCount(@Param("id") Long id);
+
     /** 查询所有有图片的 UGC 帖子（用于图片清理） */
     List<UgcPost> selectAllForCleanup();
 
