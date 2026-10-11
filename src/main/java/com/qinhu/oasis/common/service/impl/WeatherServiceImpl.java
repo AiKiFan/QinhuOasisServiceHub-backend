@@ -40,7 +40,10 @@ import java.util.concurrent.TimeUnit;
 public class WeatherServiceImpl implements WeatherService {
 
     private static final String CACHE_KEY_PREFIX = "weather:now:";
+    /** 最近一次成功获取的真实天气，作为外部 API 故障时的长期兜底 */
+    private static final String LAST_CACHE_KEY_PREFIX = "weather:last:";
     private static final long CACHE_TTL_MINUTES = 30;
+    private static final long LAST_CACHE_TTL_HOURS = 24;
 
     // ── 从 application.yml 读取新配置 ───────────────────────
     @Value("${third-party.hefeng-weather.base-url}")
@@ -60,9 +63,11 @@ public class WeatherServiceImpl implements WeatherService {
 
     @Override
     public WeatherVO getWeather(double lon, double lat) {
-        String cacheKey = CACHE_KEY_PREFIX + lon + "," + lat;
+        String location = lon + "," + lat;
+        String cacheKey = CACHE_KEY_PREFIX + location;
+        String lastCacheKey = LAST_CACHE_KEY_PREFIX + location;
 
-        // 1. 尝试 Redis 缓存
+        // 1. 尝试读取 30 分钟实时缓存
         try {
             String cached = stringRedisTemplate.opsForValue().get(cacheKey);
             if (cached != null) {
@@ -73,19 +78,32 @@ public class WeatherServiceImpl implements WeatherService {
             log.warn("[Weather] Redis read failed: {}", e.getMessage());
         }
 
-        // 2. 调用 API
+        // 2. 缓存未命中时调用外部 API；成功后同时刷新实时缓存和 24 小时真实数据兜底。
         try {
             WeatherVO vo = fetchFromApi(lon, lat);
-            // 写入 Redis
             try {
                 String json = objectMapper.writeValueAsString(vo);
                 stringRedisTemplate.opsForValue().set(cacheKey, json, CACHE_TTL_MINUTES, TimeUnit.MINUTES);
+                stringRedisTemplate.opsForValue().set(lastCacheKey, json, LAST_CACHE_TTL_HOURS, TimeUnit.HOURS);
             } catch (Exception e) {
                 log.warn("[Weather] Redis write failed: {}", e.getMessage());
             }
             return vo;
         } catch (Exception e) {
-            log.error("[Weather] API Error for location={},{}, fallback to mock. Error: {}", lon, lat, e.getMessage());
+            log.error("[Weather] API error for location={}, attempting 24-hour cached fallback. Error: {}", location, e.getMessage());
+
+            // 3. API 失败时返回最近 24 小时内的真实天气数据。
+            try {
+                String lastCached = stringRedisTemplate.opsForValue().get(lastCacheKey);
+                if (lastCached != null) {
+                    log.warn("[Weather] Returning 24-hour cached fallback: {}", lastCacheKey);
+                    return objectMapper.readValue(lastCached, WeatherVO.class);
+                }
+            } catch (Exception cacheException) {
+                log.warn("[Weather] Fallback cache read failed: {}", cacheException.getMessage());
+            }
+
+            // 4. Redis 同样不可用或没有成功天气快照时，才返回固定 Mock 数据。
             return buildMockWeather();
         }
     }

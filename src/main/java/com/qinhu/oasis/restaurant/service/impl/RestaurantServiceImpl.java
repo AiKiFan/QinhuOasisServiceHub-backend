@@ -141,6 +141,9 @@ public class RestaurantServiceImpl implements RestaurantService {
         if (restaurant.getStatus() == null) {
             restaurant.setStatus(1);
         }
+        if (restaurant.getAvgPrice() == null) {
+            restaurant.setAvgPrice(java.math.BigDecimal.ZERO);
+        }
         if (restaurant.getRating() == null) {
             restaurant.setRating(java.math.BigDecimal.ZERO);
         }
