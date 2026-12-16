@@ -2,6 +2,7 @@ package com.qinhu.oasis.interpreter.controller;
 
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.idempotent.Idempotent;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.Result;
 import com.qinhu.oasis.common.result.ResultCode;
@@ -37,9 +38,13 @@ public class InterpreterOrderController {
     /**
      * 预约译员服务，创建翻译订单（需登录）
      *
+     * <p>标注 {@link Idempotent}：客户端连点、网络重试都会带上同一个
+     * {@code Idempotency-Key}，重复请求在拦截器层即被拒绝，不会产生多条订单。</p>
+     *
      * @param req 预约参数
      * @return 新建订单 VO
      */
+    @Idempotent
     @PostMapping
     public Result<InterpreterOrderVO> bookInterpreter(@Valid @RequestBody BookInterpreterReq req) {
         Long userId = requireLogin();

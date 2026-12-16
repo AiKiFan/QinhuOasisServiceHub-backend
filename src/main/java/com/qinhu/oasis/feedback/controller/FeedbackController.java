@@ -3,6 +3,7 @@ package com.qinhu.oasis.feedback.controller;
 import com.qinhu.oasis.common.constant.UserRole;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.idempotent.Idempotent;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.Result;
 import com.qinhu.oasis.common.result.ResultCode;
@@ -45,9 +46,13 @@ public class FeedbackController {
     /**
      * 提交投诉建议（无需登录，匿名提交；已登录则关联用户 ID）
      *
+     * <p>标注 {@link Idempotent}：该接口可匿名调用，最容易被脚本或连点刷出重复工单。
+     * 匿名请求没有用户 ID，拦截器会退化为按 IP 拼 key。</p>
+     *
      * @param req 提交参数
      * @return 新建记录 VO
      */
+    @Idempotent
     @PostMapping("/feedback")
     public Result<FeedbackVO> createFeedback(@Valid @RequestBody CreateFeedbackReq req) {
         Long userId = LoginUser.getUserId();

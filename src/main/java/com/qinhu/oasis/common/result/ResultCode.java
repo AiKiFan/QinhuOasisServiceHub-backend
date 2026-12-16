@@ -54,7 +54,12 @@ public enum ResultCode {
 
  // 文件域
  FILE_UPLOAD_FAIL(6001, "file.upload.fail"),
- FILE_TYPE_NOT_ALLOWED(6002, "file.type.not.allowed");
+ FILE_TYPE_NOT_ALLOWED(6002, "file.type.not.allowed"),
+
+ // 幂等与并发提交
+ DUPLICATE_SUBMIT(8001, "common.duplicate.submit"),
+ IDEMPOTENT_KEY_INVALID(8002, "common.idempotent.key.invalid"),
+ ORDER_DUPLICATE_BOOKING(8003, "order.duplicate.booking");
 
  private final int code;
  /** i18n 消息 key，由 I18nUtil 解析为对应语言文本 */

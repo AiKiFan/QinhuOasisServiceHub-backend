@@ -3,6 +3,7 @@ package com.qinhu.oasis.ugc.controller;
 import com.qinhu.oasis.common.constant.UserRole;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.idempotent.Idempotent;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.Result;
 import com.qinhu.oasis.common.result.ResultCode;
@@ -70,9 +71,12 @@ public class PostController {
     /**
      * 发布攻略/动态（需登录）
      *
+     * <p>标注 {@link Idempotent}：防止连点或网络重试产生重复攻略/动态。</p>
+     *
      * @param req 发布请求参数
      * @return 新建帖子详情 VO
      */
+    @Idempotent
     @PostMapping
     public Result<PostDetailVO> createPost(@Valid @RequestBody CreatePostReq req) {
         Long userId = requireLogin();
