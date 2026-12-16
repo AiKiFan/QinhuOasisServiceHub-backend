@@ -25,10 +25,15 @@ public interface ParkingService {
     /**
      * 查询某区域所有车位的实时状态（给前端渲染可视化布局）
      *
-     * @param zoneId 区域ID
+     * <p>该接口允许匿名访问，因此<b>只对「属于请求者本人」的车位</b>返回
+     * 车牌号、车主用户 ID、入场时间等隐私字段；他人车位仅返回状态等非隐私字段。
+     * 不能按角色一刀切过滤：普通用户点自己的车位需要这些字段才能发起结算。</p>
+     *
+     * @param zoneId      区域ID
+     * @param requesterId 当前请求者用户 ID，未登录传 null
      * @return 车位VO列表
      */
-    List<ParkingSpotVO> getZoneSpots(Long zoneId);
+    List<ParkingSpotVO> getZoneSpots(Long zoneId, Long requesterId);
 
     /**
      * 预约某个具体车位（选位预约）

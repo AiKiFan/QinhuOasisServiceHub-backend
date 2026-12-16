@@ -50,7 +50,9 @@ public class ParkingController {
      */
     @GetMapping("/zones/{zoneId}/spots")
     public Result<List<ParkingSpotVO>> getZoneSpots(@PathVariable Long zoneId) {
-        return Result.ok(parkingService.getZoneSpots(zoneId));
+        // 匿名可访问。传入当前用户 ID，仅对其本人的车位下发车牌/车主ID/入场时间；
+        // 未登录时为 null，因此不会下发任何车位的隐私字段。
+        return Result.ok(parkingService.getZoneSpots(zoneId, LoginUser.getUserId()));
     }
 
     /**

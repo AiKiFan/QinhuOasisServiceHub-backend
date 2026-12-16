@@ -79,10 +79,12 @@ public class ParkingServiceImpl implements ParkingService {
  }
 
  @Override
- public List<ParkingSpotVO> getZoneSpots(Long zoneId) {
+ public List<ParkingSpotVO> getZoneSpots(Long zoneId, Long requesterId) {
  if (parkingSpotMapper == null) return List.of();
  List<com.qinhu.oasis.tourism.entity.ParkingSpot> spots = parkingSpotMapper.selectByZoneId(zoneId);
- return spots.stream().map(this::toSpotVO).collect(Collectors.toList());
+ return spots.stream()
+ .map(s -> toSpotVO(s, requesterId))
+ .collect(Collectors.toList());
  }
 
  @Override
@@ -269,6 +271,35 @@ public class ParkingServiceImpl implements ParkingService {
  ParkingSpace space = parkingSpaceMapper.selectById(zoneId);
  if (space == null || space.getHourlyRate() == null) return null;
  return space.getHourlyRate().multiply(BigDecimal.valueOf(hours));
+ }
+
+ /**
+ * 转换为车位 VO，并按归属过滤隐私字段
+ *
+ * <p>车位列表接口允许匿名访问。车牌号、车主用户 ID、入场时间属于占用者的
+ * 个人信息，只有在该车位归属当前请求者时才下发；否则前端的脱敏只是显示层
+ * 遮蔽，直接调接口仍能拿到明文。</p>
+ *
+ * <p>注意过滤依据是<b>归属</b>而非角色：普通用户结算自己的车位时，
+ * 需要 startTime 计算时长与费用、需要 vehicleNo 展示车牌，一并剔除会弄坏结算。</p>
+ *
+ * @param spot        车位实体
+ * @param requesterId 当前请求者用户 ID，未登录为 null
+ * @return 过滤后的车位 VO
+ */
+ private ParkingSpotVO toSpotVO(com.qinhu.oasis.tourism.entity.ParkingSpot spot, Long requesterId) {
+ ParkingSpotVO vo = toSpotVO(spot);
+ boolean isOwnSpot = requesterId != null
+ && spot.getUserId() != null
+ && requesterId.equals(spot.getUserId());
+ if (!isOwnSpot) {
+ vo.setVehicleNo(null);
+ vo.setUserId(null);
+ vo.setStartTime(null);
+ vo.setPlannedEndTime(null);
+ vo.setActualEndTime(null);
+ }
+ return vo;
  }
 
  private ParkingSpotVO toSpotVO(com.qinhu.oasis.tourism.entity.ParkingSpot spot) {

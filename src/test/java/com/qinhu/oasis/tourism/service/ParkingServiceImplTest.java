@@ -387,7 +387,7 @@ class ParkingServiceImplTest {
         void shouldMapSpotsToVo() {
             when(parkingSpotMapper.selectByZoneId(ZONE_ID)).thenReturn(List.of(spot(0)));
 
-            List<ParkingSpotVO> result = parkingService.getZoneSpots(ZONE_ID);
+            List<ParkingSpotVO> result = parkingService.getZoneSpots(ZONE_ID, USER_ID);
 
             assertThat(result).hasSize(1);
             assertThat(result.get(0).getSpotCode()).isEqualTo("A-01");
@@ -399,7 +399,7 @@ class ParkingServiceImplTest {
         void shouldReturnEmptyWhenMapperMissing() {
             ReflectionTestUtils.setField(parkingService, "parkingSpotMapper", null);
 
-            assertThat(parkingService.getZoneSpots(ZONE_ID)).isEmpty();
+            assertThat(parkingService.getZoneSpots(ZONE_ID, USER_ID)).isEmpty();
         }
     }
 }
