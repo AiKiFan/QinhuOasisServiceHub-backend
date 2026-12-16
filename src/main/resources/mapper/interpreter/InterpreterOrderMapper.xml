@@ -87,6 +87,33 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 条件接单：仅当状态仍为期望值时才生效（并发兜底） -->
+    <update id="acceptOrderConditionally">
+        UPDATE biz_order
+        SET interpreter_id = #{interpreterId},
+            status = #{status},
+            update_time = NOW()
+        WHERE id = #{id} AND status = #{expectedStatus}
+    </update>
+
+    <!-- 条件取消：仅当状态仍处于可取消状态时才生效（并发兜底） -->
+    <update id="cancelOrderConditionally">
+        UPDATE biz_order
+        SET status = #{status},
+            cancelled_by = #{cancelledBy},
+            cancel_reason = #{cancelReason},
+            update_time = NOW()
+        WHERE id = #{id} AND status IN (0, 1)
+    </update>
+
+    <!-- 条件完成：仅当状态处于已接单(1)/进行中(2)时才生效（并发兜底） -->
+    <update id="completeOrderConditionally">
+        UPDATE biz_order
+        SET status = #{status},
+            update_time = NOW()
+        WHERE id = #{id} AND status IN (1, 2)
+    </update>
+
     <update id="updateById">
         UPDATE biz_order
         SET status = #{status},

@@ -167,7 +167,13 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order.getStatus() != OrderStatus.PENDING) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        orderMapper.updateStatus(orderId, OrderStatus.ACCEPTED);
+        // 条件接单：数据库层再次约束 status 必须仍为 PENDING。
+        // 前置查询到这里之间有窗口，并发接单/取消时只有第一个请求能成功。
+        int affected = orderMapper.acceptOrderConditionally(
+                orderId, userId, OrderStatus.ACCEPTED, OrderStatus.PENDING);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order accepted: orderId={}, interpreterId={}", orderId, userId);
     }
 
@@ -191,7 +197,13 @@ public class InterpreterServiceImpl implements InterpreterService {
         order.setCancelledBy(cancelledBy);
         order.setCancelReason(reason);
         order.setStatus(OrderStatus.CANCELLED);
-        orderMapper.updateById(order);
+        // 条件取消：SQL 中约束 status 仍处于可取消状态(0=待接单/1=已接单)。
+        // 若无条件写入 CANCELLED，译员接单与游客取消并发时，后写方会覆盖先写方。
+        int affected = orderMapper.cancelOrderConditionally(
+                orderId, OrderStatus.CANCELLED, cancelledBy, reason);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order cancelled: orderId={}, operatorId={}, cancelledBy={}, reason={}", orderId, userId, cancelledBy, reason);
     }
 
@@ -232,7 +244,12 @@ public class InterpreterServiceImpl implements InterpreterService {
         order.setCancelledBy("interpreter");
         order.setCancelReason(reason);
         order.setStatus(OrderStatus.CANCELLED);
-        orderMapper.updateById(order);
+        // 条件拒绝：与 cancelOrder 共用同一条件更新，约束 status 仍为 0/1
+        int affected = orderMapper.cancelOrderConditionally(
+                orderId, OrderStatus.CANCELLED, "interpreter", reason);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order rejected: orderId={}, interpreterId={}, reason={}", orderId, userId, reason);
     }
 
@@ -249,7 +266,11 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order.getStatus() != OrderStatus.ACCEPTED && order.getStatus() != OrderStatus.IN_PROGRESS) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        orderMapper.updateStatus(orderId, OrderStatus.COMPLETED);
+        // 条件完成：约束 status 仍处于 1/2，避免把已取消订单改成已完成
+        int affected = orderMapper.completeOrderConditionally(orderId, OrderStatus.COMPLETED);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order completed: orderId={}, interpreterId={}", orderId, userId);
     }
 
