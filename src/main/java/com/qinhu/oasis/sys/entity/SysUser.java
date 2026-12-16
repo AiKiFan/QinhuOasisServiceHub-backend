@@ -33,6 +33,10 @@ public class SysUser {
     private LocalDateTime lastLoginTime;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
+    /**
+     * 令牌版本：用户改密、改角色或被禁用时自增，使已签发的旧 JWT 立即失效
+     */
+    private Integer tokenVersion;
     /** 软删除标志：0-正常 1-已删除 */
     private Integer deleted;
 }

@@ -74,6 +74,13 @@ minio:
 jwt:
   expiration: 604800   # 7天，secret 在 application-local.yml 中
 
+# ── 管理员账号初始化 ──────────────────────────────────────
+# 仅在管理员账号不存在时使用；留空则跳过创建（不再有硬编码默认密码）。
+# 真实值请放在 application-local.yml 或通过环境变量 APP_ADMIN_INIT_PASSWORD 注入。
+app:
+  admin:
+    init-password: ${APP_ADMIN_INIT_PASSWORD:}
+
 # ── 第三方 API（base-url 公开，密钥在 application-local.yml）─
 third-party:
   hefeng-weather:

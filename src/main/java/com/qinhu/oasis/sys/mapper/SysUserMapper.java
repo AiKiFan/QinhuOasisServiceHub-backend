@@ -80,4 +80,13 @@ public interface SysUserMapper {
      * 查询所有有头像的用户（用于图片清理）
      */
     List<SysUser> selectAllForCleanup();
+
+    /**
+     * 自增令牌版本，使该用户已签发的所有 JWT 立即失效
+     * <p>用于改密、改角色、禁用账号等需要强制重新登录的场景。</p>
+     *
+     * @param id 用户 ID
+     * @return 受影响行数
+     */
+    int incrementTokenVersion(@Param("id") Long id);
 }

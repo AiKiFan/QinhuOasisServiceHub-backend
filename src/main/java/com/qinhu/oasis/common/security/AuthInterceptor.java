@@ -3,6 +3,8 @@ package com.qinhu.oasis.common.security;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.sys.entity.SysUser;
+import com.qinhu.oasis.sys.mapper.SysUserMapper;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,6 +33,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     private final JwtUtil jwtUtil;
     private final I18nUtil i18nUtil;
+    private final SysUserMapper sysUserMapper;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -44,6 +47,7 @@ public class AuthInterceptor implements HandlerInterceptor {
             Claims claims = jwtUtil.parseToken(token);
             Long userId = Long.valueOf(claims.getSubject());
             Integer role = claims.get("role", Integer.class);
+            verifyTokenVersion(userId, claims);
             LoginUser.set(userId, role);
         } catch (ExpiredJwtException e) {
             throw new BizException(ResultCode.TOKEN_EXPIRED, i18nUtil.msg(ResultCode.TOKEN_EXPIRED));
@@ -51,6 +55,33 @@ public class AuthInterceptor implements HandlerInterceptor {
             throw new BizException(ResultCode.TOKEN_INVALID, i18nUtil.msg(ResultCode.TOKEN_INVALID));
         }
         return true;
+    }
+
+    /**
+     * 校验 Token 的令牌版本与用户当前状态
+     *
+     * <p>用户改密、改角色或被禁用时 {@code sys_user.token_version} 自增，
+     * 旧 Token 的 {@code ver} 便不再匹配，从而立即失效，不必等其自然过期。</p>
+     *
+     * <p>此处会额外查询一次用户，用于取得当前版本与账号状态。改了令牌版本却不校验，
+     * 等于没改，因此这次查询是必要的代价。</p>
+     *
+     * @param userId Token 中的用户 ID
+     * @param claims 已解析的 Token 载荷
+     * @throws BizException 用户不存在、被禁用或版本不匹配时
+     */
+    private void verifyTokenVersion(Long userId, Claims claims) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null || (user.getDeleted() != null && user.getDeleted() == 1)) {
+            throw new BizException(ResultCode.TOKEN_INVALID, i18nUtil.msg(ResultCode.TOKEN_INVALID));
+        }
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            // 账号已被禁用，旧 Token 不应继续可用
+            throw new BizException(ResultCode.USER_DISABLED, i18nUtil.msg(ResultCode.USER_DISABLED));
+        }
+        if (!jwtUtil.isTokenVersionValid(claims, user.getTokenVersion())) {
+            throw new BizException(ResultCode.TOKEN_INVALID, i18nUtil.msg(ResultCode.TOKEN_INVALID));
+        }
     }
 
     @Override

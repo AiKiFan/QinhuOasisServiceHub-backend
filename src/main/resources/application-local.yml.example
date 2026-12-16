@@ -27,6 +27,13 @@ minio:
 jwt:
   secret: your-jwt-secret-key-at-least-256-bits-long-for-hs256
 
+# ── 管理员账号初始化 ───────────────────────────────────────
+# 仅在 admin 账号不存在时用于首次创建；已存在则不会覆盖其现有密码。
+# 留空则跳过创建。也可通过环境变量 APP_ADMIN_INIT_PASSWORD 注入。
+app:
+  admin:
+    init-password: ""
+
 # ── 第三方 API 密钥 ───────────────────────────────────────
 third-party:
   hefeng-weather:

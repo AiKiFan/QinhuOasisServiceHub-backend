@@ -1,11 +1,12 @@
 package com.qinhu.oasis.sys.service;
 
-import cn.hutool.crypto.digest.BCrypt;
 import com.qinhu.oasis.common.constant.UserRole;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.security.Argon2PasswordEncoderAdapter;
 import com.qinhu.oasis.common.security.JwtUtil;
+import com.qinhu.oasis.common.security.PasswordEncoder;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
 import com.qinhu.oasis.sys.dto.LoginReq;
@@ -15,6 +16,7 @@ import com.qinhu.oasis.sys.dto.UpdateUserReq;
 import com.qinhu.oasis.sys.dto.UserInfoVO;
 import com.qinhu.oasis.sys.entity.SysUser;
 import com.qinhu.oasis.sys.mapper.SysUserMapper;
+import com.qinhu.oasis.sys.service.LoginRateLimiter;
 import com.qinhu.oasis.sys.service.impl.SysUserServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -60,6 +62,11 @@ class SysUserServiceImplTest {
     private InterpreterProfileMapper interpreterProfileMapper;
     @Mock
     private I18nUtil i18nUtil;
+    @Mock
+    private LoginRateLimiter loginRateLimiter;
+
+    /** 编码器用真实实现：需要验证「密码以哈希落库、明文不落库」这类行为 */
+    private final PasswordEncoder passwordEncoder = new Argon2PasswordEncoderAdapter();
 
     @InjectMocks
     private SysUserServiceImpl sysUserService;
@@ -67,6 +74,7 @@ class SysUserServiceImplTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(sysUserService, "jwtExpiration", 604800L);
+        ReflectionTestUtils.setField(sysUserService, "passwordEncoder", passwordEncoder);
         when(i18nUtil.msg(any(ResultCode.class))).thenReturn("error");
         // 模拟 useGeneratedKeys 回填主键
         doAnswer(inv -> {
@@ -82,7 +90,7 @@ class SysUserServiceImplTest {
         SysUser u = new SysUser();
         u.setId(USER_ID);
         u.setUsername("alice");
-        u.setPassword(BCrypt.hashpw(rawPassword, BCrypt.gensalt()));
+        u.setPassword(passwordEncoder.encode(rawPassword));
         u.setNickname("Alice");
         u.setRole(role);
         u.setStatus(status);
@@ -102,7 +110,7 @@ class SysUserServiceImplTest {
         }
 
         @Test
-        @DisplayName("注册成功：密码以 BCrypt 存储且角色为游客")
+        @DisplayName("注册成功：密码以 Argon2id 哈希存储且角色为游客")
         void shouldRegisterWithHashedPassword() {
             when(sysUserMapper.selectByUsername("newbie")).thenReturn(null);
 
@@ -123,8 +131,8 @@ class SysUserServiceImplTest {
             verify(sysUserMapper).insert(captor.capture());
             SysUser saved = captor.getValue();
             assertThat(saved.getPassword()).isNotEqualTo(RAW_PASSWORD);
-            assertThat(saved.getPassword()).startsWith("$2");
-            assertThat(BCrypt.checkpw(RAW_PASSWORD, saved.getPassword())).isTrue();
+            assertThat(saved.getPassword()).startsWith("$argon2id$");
+            assertThat(passwordEncoder.matches(RAW_PASSWORD, saved.getPassword())).isTrue();
             assertThat(saved.getRole()).isEqualTo(UserRole.TOURIST);
             assertThat(saved.getStatus()).isEqualTo(1);
         }
@@ -173,7 +181,7 @@ class SysUserServiceImplTest {
         @DisplayName("凭据正确时签发 Token 并记录最后登录信息")
         void shouldIssueTokenOnValidCredentials() {
             when(sysUserMapper.selectByUsername("alice")).thenReturn(user(RAW_PASSWORD, UserRole.TOURIST, 1));
-            when(jwtUtil.generateToken(USER_ID, UserRole.TOURIST)).thenReturn("jwt-token");
+            when(jwtUtil.generateToken(eq(USER_ID), eq(UserRole.TOURIST), any())).thenReturn("jwt-token");
 
             LoginVO vo = sysUserService.login(req(RAW_PASSWORD), "127.0.0.1");
 
@@ -193,7 +201,7 @@ class SysUserServiceImplTest {
                     .extracting(e -> ((BizException) e).getResultCode())
                     .isEqualTo(ResultCode.PASSWORD_WRONG);
 
-            verify(jwtUtil, never()).generateToken(anyLong(), any());
+            verify(jwtUtil, never()).generateToken(anyLong(), any(), any());
         }
 
         @Test
@@ -235,7 +243,7 @@ class SysUserServiceImplTest {
         @DisplayName("已审核通过的译员登录时回填 profileId")
         void shouldExposeProfileIdForApprovedInterpreter() {
             when(sysUserMapper.selectByUsername("alice")).thenReturn(user(RAW_PASSWORD, UserRole.STUDENT, 1));
-            when(jwtUtil.generateToken(USER_ID, UserRole.STUDENT)).thenReturn("jwt-token");
+            when(jwtUtil.generateToken(eq(USER_ID), eq(UserRole.STUDENT), any())).thenReturn("jwt-token");
             InterpreterProfile profile = new InterpreterProfile();
             profile.setId(88L);
             profile.setUserId(USER_ID);
@@ -251,7 +259,7 @@ class SysUserServiceImplTest {
         @DisplayName("译员档案未通过审核时不回填 profileId")
         void shouldNotExposeProfileIdWhenNotApproved() {
             when(sysUserMapper.selectByUsername("alice")).thenReturn(user(RAW_PASSWORD, UserRole.STUDENT, 1));
-            when(jwtUtil.generateToken(USER_ID, UserRole.STUDENT)).thenReturn("jwt-token");
+            when(jwtUtil.generateToken(eq(USER_ID), eq(UserRole.STUDENT), any())).thenReturn("jwt-token");
             InterpreterProfile profile = new InterpreterProfile();
             profile.setId(88L);
             profile.setUserId(USER_ID);

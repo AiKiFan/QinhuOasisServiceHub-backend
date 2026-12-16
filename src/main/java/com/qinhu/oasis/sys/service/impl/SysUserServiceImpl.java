@@ -1,11 +1,11 @@
 package com.qinhu.oasis.sys.service.impl;
 
-import cn.hutool.crypto.digest.BCrypt;
 import com.qinhu.oasis.common.constant.UserRole;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.common.security.JwtUtil;
+import com.qinhu.oasis.common.security.PasswordEncoder;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
 import com.qinhu.oasis.sys.dto.LoginReq;
@@ -15,6 +15,7 @@ import com.qinhu.oasis.sys.dto.UserInfoVO;
 import com.qinhu.oasis.sys.dto.UpdateUserReq;
 import com.qinhu.oasis.sys.entity.SysUser;
 import com.qinhu.oasis.sys.mapper.SysUserMapper;
+import com.qinhu.oasis.sys.service.LoginRateLimiter;
 import com.qinhu.oasis.sys.service.SysUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,7 +26,7 @@ import java.time.LocalDateTime;
 
 /**
  * 用户业务服务实现
- * <p>密码使用 Hutool BCrypt 加密，登录成功后生成 JWT Token 并记录最后登录信息</p>
+ * <p>密码使用 Argon2id 哈希，登录成功后生成 JWT Token 并记录最后登录信息</p>
  *
  * @author AiKiFan
  * @date 2026-04-28
@@ -42,6 +43,8 @@ public class SysUserServiceImpl implements SysUserService {
     private final JwtUtil jwtUtil;
     private final InterpreterProfileMapper interpreterProfileMapper;
     private final I18nUtil i18nUtil;
+    private final PasswordEncoder passwordEncoder;
+    private final LoginRateLimiter loginRateLimiter;
 
     @Value("${jwt.expiration}")
     private long jwtExpiration;
@@ -56,7 +59,7 @@ public class SysUserServiceImpl implements SysUserService {
 
         SysUser user = new SysUser();
         user.setUsername(req.getUsername());
-        user.setPassword(BCrypt.hashpw(req.getPassword(), BCrypt.gensalt()));
+        user.setPassword(passwordEncoder.encode(req.getPassword()));
         user.setNickname(req.getNickname() != null && !req.getNickname().isBlank()
                 ? req.getNickname() : req.getUsername());
         user.setPhone(req.getPhone());
@@ -71,18 +74,26 @@ public class SysUserServiceImpl implements SysUserService {
 
     @Override
     public LoginVO login(LoginReq req, String clientIp) {
+        // 限流前置：命中账号或 IP 维度的失败上限则直接拒绝，不进入密码校验
+        loginRateLimiter.checkAllowed(req.getUsername(), clientIp);
+
         SysUser user = sysUserMapper.selectByUsername(req.getUsername());
         if (user == null || user.getDeleted() == 1) {
+            loginRateLimiter.recordFailure(req.getUsername(), clientIp);
             throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg(ResultCode.USER_NOT_EXIST));
         }
         if (user.getStatus() != STATUS_ENABLED) {
             throw new BizException(ResultCode.USER_DISABLED, i18nUtil.msg(ResultCode.USER_DISABLED));
         }
-        if (!BCrypt.checkpw(req.getPassword(), user.getPassword())) {
+        if (!passwordEncoder.matches(req.getPassword(), user.getPassword())) {
+            loginRateLimiter.recordFailure(req.getUsername(), clientIp);
             throw new BizException(ResultCode.PASSWORD_WRONG, i18nUtil.msg(ResultCode.PASSWORD_WRONG));
         }
 
-        String token = jwtUtil.generateToken(user.getId(), user.getRole());
+        // 登录成功：清除该账号的失败计数
+        loginRateLimiter.recordSuccess(req.getUsername());
+
+        String token = jwtUtil.generateToken(user.getId(), user.getRole(), user.getTokenVersion());
         sysUserMapper.updateLastLogin(user.getId(), clientIp, LocalDateTime.now());
 
         LoginVO vo = new LoginVO();
