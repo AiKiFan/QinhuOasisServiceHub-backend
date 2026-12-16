@@ -46,6 +46,11 @@ public class ParkingServiceImpl implements ParkingService {
  /** 锁持有超时时间（秒） */
  private static final long LOCK_TIMEOUT_SECONDS = 5L;
 
+ /** 车位状态：空闲 */
+ private static final int SPOT_STATUS_FREE = 0;
+ /** 车位状态：已占用 */
+ private static final int SPOT_STATUS_OCCUPIED = 1;
+
  private final ParkingSpaceMapper parkingSpaceMapper;
  private final BizOrderMapper bizOrderMapper;
  private final StringRedisTemplate stringRedisTemplate;
@@ -112,9 +117,16 @@ public class ParkingServiceImpl implements ParkingService {
  order.setStatus(OrderStatus.PENDING);
  bizOrderMapper.insert(order);
 
- // 更新车位状态为已占用
- parkingSpotMapper.updateSpot(req.getSpotId(), 1,
- req.getVehicleNo(), userId, order.getId(), now, null);
+ // 条件更新车位状态为已占用：仅当仍为空闲(status=0)时才成功
+ // 这是防止并发超卖的关键兜底——分布式锁在事务提交前于 finally 中释放，
+ // 存在并发窗口；数据库层的乐观条件更新保证同一车位只有一个请求能写入成功。
+ int affected = parkingSpotMapper.updateSpotConditionally(
+ req.getSpotId(), SPOT_STATUS_FREE, SPOT_STATUS_OCCUPIED,
+ req.getVehicleNo(), userId, order.getId(), now);
+ if (affected == 0) {
+ // 车位已被他人抢占，抛异常触发事务回滚（本次订单随之回滚）
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "车位已被占用，请重新选择");
+ }
 
  return toSpotVO(parkingSpotMapper.selectById(req.getSpotId()));
  } finally {
@@ -149,6 +161,15 @@ public class ParkingServiceImpl implements ParkingService {
  BigDecimal hourlyRate = space.getHourlyRate();
  BigDecimal totalFee = hourlyRate.multiply(BigDecimal.valueOf(hours));
 
+ // 条件重置车位为空闲：仅当车位仍处于占用(status=1)时才成功。
+ // 这是防重复结算的数据库层兜底——分布式锁在事务提交前释放，
+ // 双击或并发结算时只有第一个请求能把车位重置成功，其余影响行数为 0。
+ // 必须放在订单结算之前：只有真正抢到"释放权"的请求才允许改订单金额与状态。
+ int released = parkingSpotMapper.resetSpotConditionally(spotId);
+ if (released == 0) {
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位已结算或已被释放，请刷新后重试");
+ }
+
  // 更新订单状态为已完成
  if (spot.getOrderId() != null) {
  BizOrder order = bizOrderMapper.selectById(spot.getOrderId());
@@ -160,9 +181,6 @@ public class ParkingServiceImpl implements ParkingService {
  bizOrderMapper.updatePaidAmount(order.getId(), totalFee);
  }
  }
-
- // 重置车位为空闲
- parkingSpotMapper.resetSpot(spotId);
 
  ParkingSpotVO vo = toSpotVO(parkingSpotMapper.selectById(spotId));
  vo.setTotalAmount(totalFee);
