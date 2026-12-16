@@ -47,16 +47,16 @@ http://localhost:8080/api
 | 角色权限 | 支持游客、学生译员、管理员；后台接口通过角色校验保护 |
 | 国际化 | 根据 `Accept-Language` 解析中英文环境，返回对应业务文案与展示字段 |
 | 景点服务 | 景点列表、详情、后台新增/编辑/删除/上下架，中英文字段展示 |
-| 餐厅服务 | 餐厅列表、分类筛选、详情、热度排行、后台 CRUD，中英文名称展示 |
+| 餐厅服务 | 餐厅列表、分类筛选、详情、热度排行、后台 CRUD，中英文名称展示；热度分按贝叶斯平均 + 评论数加权计算 |
 | 译员服务 | 译员资料申请、证件上传、后台审核/编辑、审核通过后联动角色升级 |
 | 译员订单 | 预约下单、接单、拒单、取消、完成、我的订单、收到的订单、订单详情 |
 | 智慧停车 | 停车区域、车位列表、车位预约、车牌占用校验、离场结算与计费 |
 | 投诉建议 | 游客提交图文反馈、我的反馈、补充回复、关闭/确认解决、后台回复处理 |
-| 攻略内容 | 官方攻略、游客攻略、动态内容；支持发布、编辑、图片管理、点赞、评论、收藏、公开/私密、审核与下架 |
-| 收藏评论 | 对景点、餐厅、译员、攻略等内容进行收藏状态维护；攻略评论发布与查询 |
+| 攻略内容 | 官方攻略、游客攻略、动态内容；支持发布、编辑、图片管理、点赞、评论与楼层回复、收藏、公开/私密、审核与下架 |
+| 收藏评论 | 对景点、餐厅、译员、攻略（`travel_guide`）进行收藏；评论按目标类型评价餐厅或译员，攻略评论支持两级回复 |
 | 文件上传 | 图片上传至 MinIO，不同业务使用不同 Bucket 进行隔离 |
 | 系统工具 | 图片清理、图片 URL 刷新、默认管理员初始化、Redis 基础数据初始化 |
-| 天气查询 | 聚合实时天气与 3 日预报，Redis 缓存，第三方异常时返回兜底数据 |
+| 天气查询 | 和风天气（JWT 鉴权），聚合实时天气与 3 日预报；30 分钟缓存，第三方异常时回退到 24 小时内最近一次真实数据，仍失败才返回兜底数据 |
 
 ---
 
@@ -109,7 +109,9 @@ QinhuOasisServiceHub-backend
 ### 5.1 JWT 与权限上下文
 
 - 登录成功后返回 JWT，前端在请求头中携带 `Authorization: Bearer <token>`。
-- 鉴权拦截器解析 Token 后写入当前用户上下文，业务层按需读取用户 ID、用户名和角色。
+- 鉴权拦截器解析 Token 后写入 `ThreadLocal` 上下文，业务层按需读取用户 ID、用户名和角色。
+- 请求结束后在 `afterCompletion` 中清理 `ThreadLocal`，避免线程池复用导致用户信息串号。
+- 角色值：`0` 游客、`1` 译员、`2` 管理员；译员申请审核通过后角色由 `0` 升级为 `1`。
 - 未登录访问不会在网关层一刀切拒绝，公开接口可匿名访问；需要登录或管理员权限的业务方法内部进行校验。
 
 ### 5.2 国际化处理
@@ -125,7 +127,8 @@ QinhuOasisServiceHub-backend
 | Key/模式 | 用途 |
 | --- | --- |
 | `restaurant:rank` | 餐厅热度排行榜 ZSet，启动时初始化，查询排行时优先使用 |
-| `weather:now:{lon}:{lat}` | 天气查询缓存，降低第三方 API 调用频率 |
+| `weather:now:{lon},{lat}` | 天气 30 分钟缓存，降低第三方 API 调用频率 |
+| `weather:last:{lon},{lat}` | 最近一次成功获取的真实天气，保留 24 小时，作为外部 API 故障时的兜底 |
 | `guide:review:enabled` | 游客攻略审核开关，默认开启 |
 | `parking:lock:spot:{spotId}` | 停车位预约分布式锁，使用 `setIfAbsent` 防止同一车位并发预约 |
 
@@ -133,16 +136,16 @@ QinhuOasisServiceHub-backend
 
 ### 5.4 MinIO 文件存储
 
-系统按业务拆分 Bucket：
+系统按业务拆分 Bucket，启动时由 `MinioBucketInitializer` 自动检查并创建：
 
-| Bucket 配置项 | 默认 Bucket | 用途 |
-| --- | --- | --- |
-| `public-static` | `qosh-public-static` | 公共静态资源 |
-| `interpreter-certs` | `qosh-interpreter-certs` | 译员资质/证件图片 |
-| `ugc-images` | `qosh-ugc-images` | 攻略、动态、评论、反馈等 UGC 图片 |
-| `sys-assets` | `qosh-sys-assets` | 系统资源 |
+| Bucket 配置项 | 默认 Bucket | 访问策略 | 用途 |
+| --- | --- | --- | --- |
+| `public-static` | `qosh-public-static` | public-read | 景区地图、官方攻略配图 |
+| `interpreter-certs` | `qosh-interpreter-certs` | public-read | 译员资质/证件图片 |
+| `ugc-images` | `qosh-ugc-images` | public-read | 攻略、评论、反馈等 UGC 图片 |
+| `sys-assets` | `qosh-sys-assets` | 私有 | 报表导出、日志备份等系统资源 |
 
-当前上传接口返回可直接访问的对象 URL；如果部署环境更换域名、网关或 CDN，需要同步调整 MinIO endpoint、Bucket 公开访问策略或前端图片兼容逻辑。
+当前上传接口返回可直接访问的对象 URL（公共读 Bucket）。早期使用预签名 URL，因过期后图片失效改为公共读策略。如果部署环境更换域名、网关或 CDN，需要同步调整 MinIO endpoint 或前端 `SafeImage` 的地址兼容逻辑。
 
 ### 5.5 智慧停车模型
 
@@ -154,9 +157,27 @@ QinhuOasisServiceHub-backend
 - `POST /parking/spots/{spotId}/settle` 离场结算，仅允许当前预约用户结算。
 - 计费按实际停车时长向上取整，最少 1 小时。
 
-并发控制使用 Redis `setIfAbsent` 分布式锁，锁超时时间为 5 秒，数据库状态仍是最终一致性来源。
+并发控制采用两道防线，Redis 锁只作为减少冲突的第一道，数据库条件更新是最终一致性来源：
 
-### 5.6 攻略与 UGC 内容模型
+1. **Redis `setIfAbsent` 分布式锁**（锁超时 5 秒）：同一车位的并发请求先行互斥，快速返回"车位繁忙"。
+2. **数据库条件更新（乐观并发控制）**：锁在 `finally` 中释放，而事务要等方法返回后才提交，两者之间存在短暂空窗。因此车位状态写入一律带上状态前置条件并判断影响行数：
+   - 预约：`UPDATE parking_spot SET status=1, ... WHERE id=? AND status=0`，影响行数为 0 表示车位已被他人抢占，抛异常回滚本次订单。
+   - 结算：`UPDATE parking_spot SET status=0, ... WHERE id=? AND status=1`，影响行数为 0 表示已被并发请求抢先结算，拒绝重复计费。
+
+这一层兜底保证即使两个请求都通过了前置状态检查，数据库也只有一个能写入成功，从根上杜绝同一车位超卖与重复结算。
+
+### 5.6 餐厅热度排行
+
+热度分在用户评价餐厅时同步重算并写入 `sort_score`，再更新 Redis ZSet：
+
+```text
+bayesian = (餐厅均分 × 评论数 + C × M) / (评论数 + C)
+sort_score = bayesian × 20 + log10(评论数 + 1) × 10
+```
+
+其中 `M` 为预设的全局平均分，`C` 为先验评论数。评论少的餐厅得分向 `M` 靠拢，评论多的餐厅按真实评分排序，避免“一条五星评论排在几千条四星八评论之前”。
+
+### 5.7 攻略与 UGC 内容模型
 
 `ugc_post` 目前承载官方攻略、游客攻略和动态内容：
 
@@ -172,6 +193,8 @@ QinhuOasisServiceHub-backend
 | `is_private = 0/1` | 公开/私密 |
 
 当前游客端公开列表只展示 `已发布 + 公开` 的内容；作者本人和管理员可查看自己的私密、审核中或下架内容。游客攻略创建、编辑后会根据审核开关重新计算状态，审核开启时进入审核中，审核关闭时直接发布。攻略支持标题、英文标题、摘要、正文、封面图、多图、点赞、评论、收藏和公开/私密管理。
+
+攻略评论为两级结构：`biz_comment.parent_id` 指向所属的根评论，查询时一次取出各根评论下的回复并挂载到 `replies`。用户只能删除自己的评论（软删除）；删除自己的根评论时，自己在该评论下的回复一并软删除，他人的回复不受影响。
 
 ---
 
@@ -264,8 +287,10 @@ QinhuOasisServiceHub-backend
 | POST | `/posts/{id}/set-private` | 设置公开/私密 |
 | DELETE | `/posts/{id}` | 删除自己的攻略/动态 |
 | POST | `/posts/{id}/like` | 点赞/取消点赞 |
-| GET | `/comments` | 评论列表 |
-| POST | `/comments` | 发布评论 |
+| GET | `/posts/{id}/like-status` | 查询当前用户是否已点赞 |
+| GET | `/comments` | 评论列表（含楼层回复） |
+| POST | `/comments` | 发表评论/回复 |
+| DELETE | `/comments/{id}` | 删除自己的评论 |
 | GET | `/admin/posts` | 后台攻略审核列表 |
 | POST | `/admin/posts/{id}/publish` | 发布/审核通过 |
 | POST | `/admin/posts/{id}/take-down` | 下架 |
@@ -347,7 +372,38 @@ java -jar target/qinhu-oasis-backend-1.0.0-SNAPSHOT.jar
 http://localhost:8080/api
 ```
 
-### 7.4 默认管理员
+### 7.4 测试
+
+测试分三层，依赖关系不同，因此拆成两条命令：
+
+| 层级 | 命名 | 依赖 | 命令 |
+| --- | --- | --- | --- |
+| 单元测试 | `*Test` | 无（纯 Mockito） | `mvn test` |
+| 集成测试 | `*IT` | MySQL + Redis | `mvn verify` |
+| 冒烟测试 | `SmokeIT` | MySQL + Redis | `mvn verify` |
+
+```bash
+# 1. 首次或需要重置测试库时执行（重建 qinhu_oasis_test 并清空 Redis DB 15）
+bash scripts/init-test-db.sh
+
+# 2. 只跑单元测试，几十毫秒级，适合频繁反馈
+mvn test
+
+# 3. 跑全部测试（单元 + 集成 + 冒烟）
+mvn verify
+```
+
+覆盖范围：
+
+- **单元测试**（77 个）：`JwtUtil`（签发/解析/过期/篡改/换密钥伪造）、`LoginUser`（ThreadLocal 隔离与清理防串号）、`SysUserService`（注册/登录/禁用/软删除/资料更新）、`FavoriteService`（类型白名单、分页、软删除恢复）、`ParkingService`（预约并发兜底、结算计费、超时车位仍可结算、防重复结算）、`InterpreterService`（接单/拒单/取消/完成的状态并发兜底）。
+- **集成测试**（24 个）：
+  - `ParkingConcurrencyIT`：连真实 MySQL，15 个线程同时调用真实 `bookSpot` 抢同一车位，断言仅 1 个成功、且失败请求的订单确实被事务回滚（`biz_order` 只留 1 条）；同时验证条件更新语句本身的原子性，以及 `status=2` 超时车位仍可结算。
+  - `SmokeIT`：走通「注册 → 登录 → 带 Token 访问受保护接口」主链路，并逐一验证景点、餐厅、停车、译员、攻略、收藏等公开接口与国际化、越界分页、无效 Token 等边界。
+
+> 测试库结构与开发库必须保持一致。曾因 `ugc_post.is_private` 增量字段未同步导致 `/posts` 接口 500，
+> 该字段已由 `scripts/init-test-db.sh` 通过增量 SQL 一并应用，请勿绕过脚本手工建库。
+
+### 7.5 默认管理员
 
 启动初始化器会创建或重置默认管理员：
 
