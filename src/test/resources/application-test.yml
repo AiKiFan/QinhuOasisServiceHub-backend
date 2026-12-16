@@ -1,0 +1,101 @@
+# ================================================================
+# 测试环境配置 - 用于 @ActiveProfiles("test") 的单元/集成/冒烟测试
+# 与 application-local.yml 完全隔离，使用独立的测试库与 Redis DB
+# ================================================================
+
+spring:
+  # ── 数据源：指向独立测试库 qinhu_oasis_test ──────────────
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/qinhu_oasis_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: root
+    password: "123456"
+    hikari:
+      minimum-idle: 2
+      maximum-pool-size: 8
+      connection-test-query: SELECT 1
+
+  # ── Redis：使用 DB 15，避免污染开发库（DB 4）────────────
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password:
+      database: 15
+      timeout: 5000ms
+
+  # ── 测试库表结构由 SQL 脚本预先建好，关闭 schema 相关联动 ──
+  messages:
+    basename: i18n/messages
+    encoding: UTF-8
+    cache-duration: 1s
+
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+
+  # ── 上传限制与生产保持一致 ──────────────────────────────
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 30MB
+
+server:
+  port: 0          # 随机端口，避免与本地 8080 冲突
+  servlet:
+    context-path: /api
+    encoding:
+      charset: UTF-8
+      force: true
+
+# ── MyBatis ──────────────────────────────────────────────
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+    default-statement-timeout: 30
+  type-aliases-package: com.qinhu.oasis.**.entity
+
+# ── MinIO：测试环境使用假凭据，真实 MinioClient 由 @MockBean 替换 ──
+minio:
+  endpoint: http://localhost:9000
+  access-key: test-access-key
+  secret-key: test-secret-key
+  buckets:
+    public-static: qosh-public-static
+    interpreter-certs: qosh-interpreter-certs
+    ugc-images: qosh-ugc-images
+    sys-assets: qosh-sys-assets
+
+# ── JWT：测试专用密钥，与生产完全无关 ────────────────────
+jwt:
+  secret: qinhu-oasis-test-only-jwt-secret-key-at-least-256-bits-long-for-hs256-algorithm
+  expiration: 604800
+
+# ── 第三方 API：测试不发起真实调用 ───────────────────────
+third-party:
+  hefeng-weather:
+    base-url: http://localhost:1/unused
+    project-id: test-project-id
+    key-id: test-key-id
+    private-key: |
+      -----BEGIN PRIVATE KEY-----
+      MC4CAQAwBQYDK2VwBCIEIJfX1fBWDkMOt4muZv0ot0Ae1wAEdPTNK9V4TCkx73QY
+      -----END PRIVATE KEY-----
+  amap:
+    base-url: http://localhost:1/unused
+    key: test-amap-key
+  baidu-translate:
+    base-url: http://localhost:1/unused
+    app-id: test-app-id
+    secret-key: test-secret-key
+
+# ── 日志：测试降低噪音 ───────────────────────────────────
+logging:
+  level:
+    root: WARN
+    com.qinhu.oasis: INFO
+    org.springframework: WARN
+    org.mybatis: WARN
