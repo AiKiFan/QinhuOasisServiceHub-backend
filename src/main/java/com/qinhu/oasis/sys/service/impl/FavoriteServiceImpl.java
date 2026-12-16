@@ -1,5 +1,9 @@
 package com.qinhu.oasis.sys.service.impl;
 
+import com.qinhu.oasis.common.constant.FavoriteTargetType;
+import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.interpreter.dto.InterpreterVO;
 import com.qinhu.oasis.interpreter.service.InterpreterService;
 import com.qinhu.oasis.restaurant.dto.RestaurantListVO;
@@ -30,17 +34,23 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FavoriteServiceImpl implements FavoriteService {
 
+    /** 分页单页最大条数，防止超大 size 造成数据库压力 */
+    private static final int MAX_PAGE_SIZE = 100;
+
     private final UserFavoriteMapper userFavoriteMapper;
     private final RestaurantService restaurantService;
     private final InterpreterService interpreterService;
     private final ScenicSpotService scenicSpotService;
     private final UgcPostMapper ugcPostMapper;
+    private final I18nUtil i18nUtil;
 
     @Override
     public void addFavorite(Long userId, FavoriteReq req) {
+        requireSupportedType(req.getTargetType());
         // 已收藏（deleted=0）→抛异常
         if (userFavoriteMapper.selectByUserAndTarget(userId, req.getTargetType(), req.getTargetId()) != null) {
-            throw new RuntimeException("已经收藏过了");
+            throw new BizException(ResultCode.FAVORITE_ALREADY_EXISTS,
+                    i18nUtil.msg(ResultCode.FAVORITE_ALREADY_EXISTS));
         }
         // 有软删除记录（deleted=1）→恢复收藏
         int affected = userFavoriteMapper.restore(userId, req.getTargetType(), req.getTargetId(), req.getFolderId());
@@ -58,39 +68,57 @@ public class FavoriteServiceImpl implements FavoriteService {
 
     @Override
     public void removeFavorite(Long userId, String targetType, Long targetId) {
+        requireSupportedType(targetType);
         userFavoriteMapper.deleteByUserAndTarget(userId, targetType, targetId);
     }
 
     @Override
     public boolean isFavorited(Long userId, String targetType, Long targetId) {
+        requireSupportedType(targetType);
         return userFavoriteMapper.selectByUserAndTarget(userId, targetType, targetId) != null;
     }
 
     @Override
     public Map<String, Object> getUserFavorites(Long userId, String targetType, int page, int size) {
-        List<Long> targetIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, targetType);
+        requireSupportedType(targetType);
+
+        List<Long> allTargetIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, targetType);
+
+        // 分页兜底：page 从 1 开始，size 限制在 1..100，防止超大 size 拖垮数据库
+        int safePage = Math.max(page, 1);
+        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+
+        // total 为全量收藏数，list 仅取当前页的 targetId 对应的实体
+        int from = Math.min((safePage - 1) * safeSize, allTargetIds.size());
+        int to = Math.min(from + safeSize, allTargetIds.size());
+        List<Long> pageTargetIds = allTargetIds.subList(from, to);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("total", targetIds.size());
+        result.put("total", allTargetIds.size());
+        result.put("page", safePage);
+        result.put("size", safeSize);
 
         List<Object> items = new ArrayList<>();
-        if (!targetIds.isEmpty()) {
+        if (!pageTargetIds.isEmpty()) {
             switch (targetType) {
-                case "restaurant":
-                    List<RestaurantListVO> restaurants = restaurantService.getRestaurantsByIds(targetIds);
+                case FavoriteTargetType.RESTAURANT:
+                    List<RestaurantListVO> restaurants = restaurantService.getRestaurantsByIds(pageTargetIds);
                     items.addAll(restaurants);
                     break;
-                case "interpreter":
-                    List<InterpreterVO> interpreters = interpreterService.getInterpretersByIds(targetIds);
+                case FavoriteTargetType.INTERPRETER:
+                    List<InterpreterVO> interpreters = interpreterService.getInterpretersByIds(pageTargetIds);
                     items.addAll(interpreters);
                     break;
-                case "scenic":
-                    List<ScenicSpotListVO> spots = scenicSpotService.getScenicSpotsByIds(targetIds);
+                case FavoriteTargetType.SCENIC:
+                    List<ScenicSpotListVO> spots = scenicSpotService.getScenicSpotsByIds(pageTargetIds);
                     items.addAll(spots);
                     break;
-                case "travel_guide":
-                    List<PostListVO> guides = ugcPostMapper.selectByIds(targetIds);
+                case FavoriteTargetType.TRAVEL_GUIDE:
+                    List<PostListVO> guides = ugcPostMapper.selectByIds(pageTargetIds);
                     items.addAll(guides);
+                    break;
+                default:
+                    // requireSupportedType 已拦截，此处不可达
                     break;
             }
         }
@@ -99,27 +127,42 @@ public class FavoriteServiceImpl implements FavoriteService {
         return result;
     }
 
+    /**
+     * 校验收藏目标类型是否为受支持的白名单值
+     * <p>此前实现直接用裸字符串 switch，非法类型会被静默忽略并返回空列表，
+     * 问题难以定位；此处统一前置拦截。</p>
+     *
+     * @param targetType 待校验的收藏类型
+     * @throws BizException 类型不合法时抛出
+     */
+    private void requireSupportedType(String targetType) {
+        if (!FavoriteTargetType.isSupported(targetType)) {
+            throw new BizException(ResultCode.FAVORITE_TYPE_INVALID,
+                    i18nUtil.msg(ResultCode.FAVORITE_TYPE_INVALID));
+        }
+    }
+
     @Override
     public Map<String, Object> getAllFavorites(Long userId) {
         Map<String, Object> result = new HashMap<>();
 
         // 餐厅收藏
-        List<Long> restaurantIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, "restaurant");
+        List<Long> restaurantIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, FavoriteTargetType.RESTAURANT);
         List<RestaurantListVO> restaurants = restaurantIds.isEmpty() ? List.of() : restaurantService.getRestaurantsByIds(restaurantIds);
         result.put("restaurants", restaurants);
 
         // 译员收藏
-        List<Long> interpreterIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, "interpreter");
+        List<Long> interpreterIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, FavoriteTargetType.INTERPRETER);
         List<InterpreterVO> interpreters = interpreterIds.isEmpty() ? List.of() : interpreterService.getInterpretersByIds(interpreterIds);
         result.put("interpreters", interpreters);
 
         // 景点收藏
-        List<Long> scenicIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, "scenic");
+        List<Long> scenicIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, FavoriteTargetType.SCENIC);
         List<ScenicSpotListVO> spots = scenicIds.isEmpty() ? List.of() : scenicSpotService.getScenicSpotsByIds(scenicIds);
         result.put("scenicSpots", spots);
 
         // 攻略收藏
-        List<Long> guideIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, "travel_guide");
+        List<Long> guideIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, FavoriteTargetType.TRAVEL_GUIDE);
         List<PostListVO> guides = guideIds.isEmpty() ? List.of() : ugcPostMapper.selectByIds(guideIds);
         result.put("travelGuides", guides);
 

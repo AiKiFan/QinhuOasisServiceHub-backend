@@ -44,6 +44,10 @@ public enum ResultCode {
  PARKING_TIME_CONFLICT(4002, "parking.time.conflict"),
  PARKING_VEHICLE_DUPLICATE(4003, "parking.vehicle.duplicate"),
 
+ // 收藏域
+ FAVORITE_TYPE_INVALID(7001, "favorite.type.invalid"),
+ FAVORITE_ALREADY_EXISTS(7002, "favorite.already.exists"),
+
  // 内容域
  POST_NOT_EXIST(5001, "post.not.exist"),
  ALREADY_LIKED(5002, "like.already"),
