@@ -51,4 +51,15 @@ public class InterpreterOrderVO {
     /** 是否已评价：0=否 1=是 */
     private Integer isCommented;
     private LocalDateTime createTime;
+
+    /**
+     * 译员联系方式（仅订单状态 >= ACCEPTED 时下发，用于线下转账）
+     *
+     * <p>待接单(status=0)时保持为 null：译员尚未答应接单，此时下发只会
+     * 促成绕开平台的私下联系。仅订单双方可见。</p>
+     */
+    private String interpreterContactPhone;
+
+    /** 译员微信号，与 {@link #interpreterContactPhone} 同样的可见性规则 */
+    private String interpreterContactWechat;
 }

@@ -41,6 +41,15 @@ public class InterpreterProfile {
     private Integer serviceTypes;
     /** 服务时薪（元/小时） */
     private BigDecimal hourlyRate;
+    /**
+     * 接单联系方式（必填）
+     *
+     * <p>用于线下转账付款场景——项目未接入微信支付，双方需在订单确认后自行联系。
+     * <b>仅在订单状态 >= ACCEPTED 时下发给下单人</b>，绝不进入公开档案查询。</p>
+     */
+    private String contactPhone;
+    /** 微信号（选填），同为线下联系用途 */
+    private String contactWechat;
     /** 综合评分（1.00-5.00） */
     private BigDecimal rating;
     /** 历史总接单数 */

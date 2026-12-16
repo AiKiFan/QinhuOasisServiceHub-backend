@@ -114,6 +114,20 @@
         WHERE id = #{id} AND status IN (1, 2)
     </update>
 
+    <!--
+      线下转账到账标记。条件里带 paid_amount = 0，保证：
+      1. 重复点击/并发确认只有第一次生效，金额不会被后续请求覆盖
+      2. 只允许在已接单/进行中/已完成状态下标记，待接单(0)与已取消(4)不可标记
+    -->
+    <update id="markPaidConditionally">
+        UPDATE biz_order
+        SET paid_amount = #{paidAmount},
+            update_time = NOW()
+        WHERE id = #{id}
+          AND status IN (1, 2, 3)
+          AND paid_amount = 0
+    </update>
+
     <update id="updateById">
         UPDATE biz_order
         SET status = #{status},

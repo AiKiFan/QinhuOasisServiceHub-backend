@@ -80,6 +80,10 @@ jwt:
 app:
   admin:
     init-password: ${APP_ADMIN_INIT_PASSWORD:}
+  # 模拟支付：仅用于本地演示订单流程。默认关闭，生产环境务必保持 false。
+  # 真实支付需企业资质 + 已备案 HTTPS 域名，当前项目采用线下转账方案。
+  payment:
+    mock-enabled: ${APP_PAYMENT_MOCK_ENABLED:false}
 
 # ── 第三方 API（base-url 公开，密钥在 application-local.yml）─
 third-party:

@@ -136,6 +136,20 @@ public interface InterpreterOrderMapper {
                                    @Param("status") Integer status);
 
     /**
+     * 标记线下转账已到账
+     *
+     * <p>项目未接入微信支付，双方在线下转账后由<b>译员</b>确认收款。
+     * 条件更新，仅当订单处于已接单(1)/进行中(2)/已完成(3)且尚未标记到账时生效，
+     * 因此重复点击或并发确认只会成功一次，不会把已到账金额覆盖成别的值。</p>
+     *
+     * @param id         订单 ID
+     * @param paidAmount 实收金额（由调用方按订单金额判定后传入）
+     * @return 受影响行数，0 表示订单状态不符或已确认过
+     */
+    int markPaidConditionally(@Param("id") Long id,
+                              @Param("paidAmount") java.math.BigDecimal paidAmount);
+
+    /**
      * 更新订单实体（通用更新方法）
      *
      * @param order 订单实体

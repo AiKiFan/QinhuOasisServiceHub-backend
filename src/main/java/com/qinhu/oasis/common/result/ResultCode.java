@@ -59,7 +59,10 @@ public enum ResultCode {
  // 幂等与并发提交
  DUPLICATE_SUBMIT(8001, "common.duplicate.submit"),
  IDEMPOTENT_KEY_INVALID(8002, "common.idempotent.key.invalid"),
- ORDER_DUPLICATE_BOOKING(8003, "order.duplicate.booking");
+ ORDER_DUPLICATE_BOOKING(8003, "order.duplicate.booking"),
+
+ // 线下转账收款
+ PAYMENT_ALREADY_CONFIRMED(9001, "payment.already.confirmed");
 
  private final int code;
  /** i18n 消息 key，由 I18nUtil 解析为对应语言文本 */

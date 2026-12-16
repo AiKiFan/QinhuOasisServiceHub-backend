@@ -7,11 +7,11 @@
         INSERT INTO interpreter_profile (
             user_id, real_name, student_id, school, english_level,
             cert_url, cert_no, introduction, introduction_en,
-            service_types, hourly_rate, status
+            service_types, hourly_rate, contact_phone, contact_wechat, status
         ) VALUES (
             #{userId}, #{realName}, #{studentId}, #{school}, #{englishLevel},
             #{certUrl}, #{certNo}, #{introduction}, #{introductionEn},
-            #{serviceTypes}, #{hourlyRate}, #{status}
+            #{serviceTypes}, #{hourlyRate}, #{contactPhone}, #{contactWechat}, #{status}
         )
     </insert>
 
@@ -96,6 +96,8 @@
             introduction_en = #{introductionEn},
             service_types  = #{serviceTypes},
             hourly_rate    = #{hourlyRate},
+            contact_phone  = #{contactPhone},
+            contact_wechat = #{contactWechat},
             status         = #{status},
             update_time    = NOW()
         WHERE id = #{id}
