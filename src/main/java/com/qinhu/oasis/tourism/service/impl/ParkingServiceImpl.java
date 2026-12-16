@@ -7,7 +7,10 @@ import com.qinhu.oasis.common.constant.OrderType;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.sys.entity.SysUser;
+import com.qinhu.oasis.sys.mapper.SysUserMapper;
 import com.qinhu.oasis.tourism.dto.BookSpotReq;
+import com.qinhu.oasis.tourism.dto.ParkingOccupantVO;
 import com.qinhu.oasis.tourism.dto.ParkingSpotVO;
 import com.qinhu.oasis.tourism.dto.ZoneVO;
 import com.qinhu.oasis.tourism.entity.BizOrder;
@@ -55,6 +58,7 @@ public class ParkingServiceImpl implements ParkingService {
  private final BizOrderMapper bizOrderMapper;
  private final StringRedisTemplate stringRedisTemplate;
  private final I18nUtil i18nUtil;
+ private final SysUserMapper sysUserMapper;
 
  @org.springframework.beans.factory.annotation.Autowired(required = false)
  private com.qinhu.oasis.tourism.mapper.ParkingSpotMapper parkingSpotMapper;
@@ -148,18 +152,10 @@ public class ParkingServiceImpl implements ParkingService {
  throw new BizException(ResultCode.FORBIDDEN, "只能结算自己预约的车位");
  }
 
- // 计算实际时长（向上取整，不足1小时按1小时算）
+ // 计算实际时长与费用（向上取整，不足1小时按1小时算）
  LocalDateTime actualEnd = LocalDateTime.now();
- LocalDateTime start = spot.getStartTime() != null ? spot.getStartTime() : actualEnd;
-
- long minutes = ChronoUnit.MINUTES.between(start, actualEnd);
- int hours = (int) Math.ceil(minutes / 60.0);
- if (hours < 1) hours = 1;
-
- // 计算费用
- ParkingSpace space = parkingSpaceMapper.selectById(spot.getZoneId());
- BigDecimal hourlyRate = space.getHourlyRate();
- BigDecimal totalFee = hourlyRate.multiply(BigDecimal.valueOf(hours));
+ int hours = calcParkedHours(spot.getStartTime(), actualEnd);
+ BigDecimal totalFee = calcFee(spot.getZoneId(), hours);
 
  // 条件重置车位为空闲：仅当车位仍处于占用(status=1)时才成功。
  // 这是防重复结算的数据库层兜底——分布式锁在事务提交前释放，
@@ -191,7 +187,89 @@ public class ParkingServiceImpl implements ParkingService {
  return vo;
  }
 
+ @Override
+ public ParkingOccupantVO getSpotOccupant(Long spotId) {
+ if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, "车位模块未初始化");
+
+ com.qinhu.oasis.tourism.entity.ParkingSpot spot = parkingSpotMapper.selectById(spotId);
+ if (spot == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
+ // 空闲车位没有占用者
+ if (spot.getStatus() == null || spot.getStatus() == SPOT_STATUS_FREE) {
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位当前空闲，无占用者");
+ }
+ if (spot.getUserId() == null) {
+ throw new BizException(ResultCode.NOT_FOUND, "该车位未记录占用者信息");
+ }
+
+ SysUser occupant = sysUserMapper.selectById(spot.getUserId());
+ if (occupant == null) {
+ throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg(ResultCode.USER_NOT_EXIST));
+ }
+
+ ParkingOccupantVO vo = new ParkingOccupantVO();
+ vo.setSpotId(spot.getId());
+ vo.setSpotCode(spot.getSpotCode());
+ vo.setVehicleNo(spot.getVehicleNo());
+ vo.setStartTime(spot.getStartTime());
+ vo.setPlannedEndTime(spot.getPlannedEndTime());
+
+ // 占用者身份
+ vo.setUserId(occupant.getId());
+ vo.setNickname(occupant.getNickname());
+ vo.setUsername(occupant.getUsername());
+ vo.setPhone(occupant.getPhone());
+ vo.setEmail(occupant.getEmail());
+
+ // 停车时长与预估费用：任一前置数据缺失都留空，不阻断整体查询
+ if (spot.getStartTime() != null) {
+ int hours = calcParkedHours(spot.getStartTime(), LocalDateTime.now());
+ vo.setParkedHours(hours);
+ vo.setEstimatedFee(calcFee(spot.getZoneId(), hours));
+ }
+
+ // 关联订单：可能不存在（未落单或被软删），此时订单字段留空而非报错
+ if (spot.getOrderId() != null) {
+ BizOrder order = bizOrderMapper.selectById(spot.getOrderId());
+ if (order != null) {
+ vo.setOrderNo(order.getOrderNo());
+ vo.setOrderStatus(order.getStatus());
+ vo.setTotalAmount(order.getTotalAmount());
+ vo.setPaidAmount(order.getPaidAmount());
+ }
+ }
+
+ return vo;
+ }
+
  // ───────────── 私有辅助方法 ─────────────
+
+ /**
+ * 计算已停时长（小时，向上取整，不足 1 小时按 1 小时）
+ * <p>抽取自 settleSpot，管理员详情与结算共用同一口径，避免两处实现漂移。</p>
+ *
+ * @param start 入场时间
+ * @param end   截止时间
+ * @return 计费小时数
+ */
+ private int calcParkedHours(LocalDateTime start, LocalDateTime end) {
+ if (start == null) return 0;
+ long minutes = ChronoUnit.MINUTES.between(start, end);
+ int hours = (int) Math.ceil(minutes / 60.0);
+ return Math.max(hours, 1);
+ }
+
+ /**
+ * 按区域费率与小时数计算费用
+ *
+ * @param zoneId 区域 ID
+ * @param hours  计费小时数
+ * @return 费用；区域不存在或未配置费率时返回 null
+ */
+ private BigDecimal calcFee(Long zoneId, int hours) {
+ ParkingSpace space = parkingSpaceMapper.selectById(zoneId);
+ if (space == null || space.getHourlyRate() == null) return null;
+ return space.getHourlyRate().multiply(BigDecimal.valueOf(hours));
+ }
 
  private ParkingSpotVO toSpotVO(com.qinhu.oasis.tourism.entity.ParkingSpot spot) {
  ParkingSpotVO vo = new ParkingSpotVO();

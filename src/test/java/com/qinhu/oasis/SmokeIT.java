@@ -1,5 +1,6 @@
 package com.qinhu.oasis;
 
+import cn.hutool.crypto.digest.BCrypt;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -12,6 +13,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -44,6 +46,9 @@ class SmokeIT {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     /** 注册/登录共用的唯一用户名，避免多次运行冲突 */
     private static final String SMOKE_USER = "smoke_" + System.currentTimeMillis();
@@ -224,7 +229,109 @@ class SmokeIT {
     }
 
     @Test
+    @Order(12)
+    @DisplayName("管理员占用者详情接口：未登录 401、普通用户 403（不得泄露 PII）")
+    void occupantEndpointRequiresAdmin() throws Exception {
+        assertThat(token).as("依赖顺序 3 取得的普通用户 Token").isNotBlank();
+
+        // 未登录：401
+        MvcResult anonymous = mockMvc.perform(get("/parking/admin/spots/1/occupant"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(body(anonymous).get("code").asInt())
+                .as("未登录必须被拒绝，绝不能返回占用者个人信息")
+                .isEqualTo(401);
+
+        // 普通游客：403
+        MvcResult tourist = mockMvc.perform(get("/parking/admin/spots/1/occupant")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(body(tourist).get("code").asInt())
+                .as("非管理员必须被拒绝，绝不能返回占用者个人信息")
+                .isEqualTo(403);
+    }
+
+    /** 构造一个管理员账号，返回其可用 Token；不复用 AdminUserInitializer，避免耦合硬编码密码 */
+    private String loginAsAdmin() throws Exception {
+        String username = "smoke_admin_" + System.currentTimeMillis();
+        String rawPassword = "SmokeAdmin@12345";
+        Long adminId = 990001L;
+        jdbcTemplate.update(
+                "DELETE FROM sys_user WHERE id = ?", adminId);
+        jdbcTemplate.update(
+                "INSERT INTO sys_user (id, username, password, nickname, role, status, locale, deleted, create_time) "
+                        + "VALUES (?, ?, ?, ?, 2, 1, 'zh_CN', 0, NOW())",
+                adminId, username, BCrypt.hashpw(rawPassword, BCrypt.gensalt()), "冒烟管理员");
+
+        MvcResult login = mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"username":"%s","password":"%s"}
+                                """.formatted(username, rawPassword)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(CODE_OK))
+                .andReturn();
+        return body(login).get("data").get("token").asText();
+    }
+
+    @Test
     @Order(13)
+    @DisplayName("管理员占用者详情：返回车主身份、完整车牌、停车时长与关联订单")
+    void adminCanReadOccupantDetail() throws Exception {
+        String adminToken = loginAsAdmin();
+
+        // 造一个已占用车位，占用者指向上面创建的管理员（仅需一个有效用户即可）
+        Long spotId = 990101L;
+        Long occupantId = 990002L;
+        Long orderId = 990003L;
+        jdbcTemplate.update("DELETE FROM biz_order WHERE id = ?", orderId);
+        jdbcTemplate.update("DELETE FROM parking_spot WHERE id = ?", spotId);
+        jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", occupantId);
+        jdbcTemplate.update(
+                "INSERT INTO sys_user (id, username, password, nickname, phone, email, role, status, locale, deleted, create_time) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, 0, 1, 'zh_CN', 0, NOW())",
+                occupantId, "smoke_occupant", BCrypt.hashpw("x", BCrypt.gensalt()),
+                "占用者昵称", "13900139000", "occupant@example.com");
+        jdbcTemplate.update(
+                "INSERT INTO biz_order (id, order_no, order_type, user_id, vehicle_no, status, "
+                        + "start_time, end_time, create_time) "
+                        + "VALUES (?, 'SMOKE-P-001', 2, ?, '鄂A88888', 0, NOW(), NOW(), NOW())",
+                orderId, occupantId);
+        jdbcTemplate.update(
+                "INSERT INTO parking_spot (id, zone_id, spot_code, status, charger_type, vehicle_no, user_id, "
+                        + "order_id, start_time, create_time, update_time) "
+                        + "VALUES (?, 1, 'SMOKE-01', 1, 0, '鄂A88888', ?, ?, DATE_SUB(NOW(), INTERVAL 90 MINUTE), NOW(), NOW())",
+                spotId, occupantId, orderId);
+
+        MvcResult result = mockMvc.perform(get("/parking/admin/spots/" + spotId + "/occupant")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(CODE_OK))
+                .andReturn();
+
+        JsonNode data = body(result).get("data");
+        // 车主身份（PII 仅在管理员接口返回）
+        assertThat(data.get("nickname").asText()).isEqualTo("占用者昵称");
+        assertThat(data.get("phone").asText()).isEqualTo("13900139000");
+        assertThat(data.get("email").asText()).isEqualTo("occupant@example.com");
+        // 停车信息：管理员看到完整车牌，不脱敏
+        assertThat(data.get("vehicleNo").asText()).isEqualTo("鄂A88888");
+        // 90 分钟 → 向上取整 2 小时
+        assertThat(data.get("parkedHours").asInt()).isEqualTo(2);
+        // 关联订单
+        assertThat(data.get("orderNo").asText()).isEqualTo("SMOKE-P-001");
+        assertThat(data.get("orderStatus").asInt()).isZero();
+        // startTime 必须是前端能解析的格式
+        String startTime = data.get("startTime").asText();
+        assertThat(startTime).isNotBlank();
+        // 只断言"是某种 ISO8601（T 分隔或空格分隔均可）"，避免把序列化细节写死；
+        // 关键是前端 formatTime() 用 `replace(' ', 'T')` 兼容两种形式
+        assertThat(startTime).matches("\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}.*");
+    }
+
+    @Test
+    @Order(14)
     @DisplayName("分页参数越界被兜底处理，不会拖垮数据库（size=100000）")
     void oversizedPageSizeIsClamped() throws Exception {
         MvcResult result = mockMvc.perform(get("/restaurants")
@@ -238,7 +345,7 @@ class SmokeIT {
     }
 
     @Test
-    @Order(14)
+    @Order(15)
     @DisplayName("国际化：Accept-Language 切换英文返回英文文案")
     void i18nSwitchesLanguage() throws Exception {
         MvcResult zh = mockMvc.perform(get("/scenic-spots").header("Accept-Language", "zh-CN"))
@@ -251,7 +358,7 @@ class SmokeIT {
     }
 
     @Test
-    @Order(15)
+    @Order(16)
     @DisplayName("不存在的资源返回业务失败码而非 500")
     void missingResourceReturnsBusinessError() throws Exception {
         MvcResult result = mockMvc.perform(get("/scenic-spots/999999999"))
