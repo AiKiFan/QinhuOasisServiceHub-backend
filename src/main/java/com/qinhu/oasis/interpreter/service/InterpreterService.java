@@ -107,6 +107,18 @@ public interface InterpreterService {
     void completeOrder(Long orderId, Long userId);
 
     /**
+     * 译员确认线下转账已到账
+     *
+     * <p>项目未接入微信支付（需企业资质与已备案域名），双方在线下转账后
+     * 由译员在此确认收款，把 {@code paid_amount} 记为订单金额。
+     * 必须由该订单的译员本人操作，且只在已接单之后允许。</p>
+     *
+     * @param orderId 订单 ID
+     * @param userId  操作者用户 ID，必须是该订单的译员
+     */
+    void confirmPaymentReceived(Long orderId, Long userId);
+
+    /**
      * 管理员分页查询译员档案（可按状态筛选）
      *
      * @param status 状态筛选（null=全部）

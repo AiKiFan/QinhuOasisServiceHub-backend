@@ -40,9 +40,9 @@ public class SysController {
     }
 
     /**
-     * 刷新所有图片 URL 为公共读的干净 URL
-     * <p>将旧的预签名 URL（含 X-Amz-Signature）和错误 IP（如 10.220.119.171）
-     * 统一替换为 http://localhost:9000/bucket/path.jpg</p>
+     * 刷新所有图片 URL 为统一的相对路径
+     * <p>将旧的预签名 URL（含 X-Amz-Signature）和带主机的地址（如 10.220.119.171:9000）
+     * 统一改写为 {@code /bucket/path.jpg}，由前端按当前 MinIO 地址拼接。</p>
      * <p>需管理员权限。</p>
      */
     @PostMapping("/admin/refresh-images")

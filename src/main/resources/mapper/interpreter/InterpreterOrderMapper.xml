@@ -87,6 +87,47 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 条件接单：仅当状态仍为期望值时才生效（并发兜底） -->
+    <update id="acceptOrderConditionally">
+        UPDATE biz_order
+        SET interpreter_id = #{interpreterId},
+            status = #{status},
+            update_time = NOW()
+        WHERE id = #{id} AND status = #{expectedStatus}
+    </update>
+
+    <!-- 条件取消：仅当状态仍处于可取消状态时才生效（并发兜底） -->
+    <update id="cancelOrderConditionally">
+        UPDATE biz_order
+        SET status = #{status},
+            cancelled_by = #{cancelledBy},
+            cancel_reason = #{cancelReason},
+            update_time = NOW()
+        WHERE id = #{id} AND status IN (0, 1)
+    </update>
+
+    <!-- 条件完成：仅当状态处于已接单(1)/进行中(2)时才生效（并发兜底） -->
+    <update id="completeOrderConditionally">
+        UPDATE biz_order
+        SET status = #{status},
+            update_time = NOW()
+        WHERE id = #{id} AND status IN (1, 2)
+    </update>
+
+    <!--
+      线下转账到账标记。条件里带 paid_amount = 0，保证：
+      1. 重复点击/并发确认只有第一次生效，金额不会被后续请求覆盖
+      2. 只允许在已接单/进行中/已完成状态下标记，待接单(0)与已取消(4)不可标记
+    -->
+    <update id="markPaidConditionally">
+        UPDATE biz_order
+        SET paid_amount = #{paidAmount},
+            update_time = NOW()
+        WHERE id = #{id}
+          AND status IN (1, 2, 3)
+          AND paid_amount = 0
+    </update>
+
     <update id="updateById">
         UPDATE biz_order
         SET status = #{status},

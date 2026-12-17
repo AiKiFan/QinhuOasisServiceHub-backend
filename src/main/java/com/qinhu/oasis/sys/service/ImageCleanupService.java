@@ -313,9 +313,15 @@ public class ImageCleanupService {
     }
 
     private String extractObjectKey(String urlStr) {
+        if (urlStr == null || urlStr.isBlank()) return null;
         try {
-            URL url = new URL(urlStr);
-            String path = url.getPath();
+            // 相对路径（新格式 /bucket/path）直接取路径部分
+            String path;
+            if (urlStr.startsWith("/")) {
+                path = urlStr;
+            } else {
+                path = new URL(urlStr).getPath();
+            }
             if (path == null || path.isBlank() || path.equals("/")) {
                 return null;
             }
@@ -364,7 +370,7 @@ public class ImageCleanupService {
     /**
      * 刷新所有图片 URL：
      * 1. 去除预签名参数（?X-Amz-Signature=...）
-     * 2. 将错误 IP（10.220.119.171、192.168.x.x 等）替换为 localhost
+     * 2. 剥掉主机部分，统一改写为 /bucket/path 相对路径
      */
     public RefreshResult refreshAllUrls() {
         RefreshResult result = new RefreshResult();
@@ -515,12 +521,19 @@ public class ImageCleanupService {
     }
 
     /**
-     * 修复图片 URL：
+     * 修复图片 URL，统一为相对路径：
      * 1. 去除预签名参数（?X-Amz-Signature=...&X-Amz-Expires=...）
-     * 2. 将非 localhost 的 MinIO IP 替换为 localhost
+     * 2. 剥掉主机部分，只保留 /bucket/path 形式
+     *
+     * <p>落库一律用相对路径，由前端按当前可访问的 MinIO 地址拼接。
+     * 这样换 IP 或上域名都不必回刷数据——早期版本把主机写进库里，
+     * 部署环境一变历史图片就全部失效。</p>
      */
     private String fixImageUrl(String url) {
         if (url == null || url.isBlank()) return url;
+
+        // 已是相对路径，无需处理
+        if (url.startsWith("/")) return url;
 
         // 只处理 MinIO URL（含 :9000 端口）
         if (!url.contains(":9000")) return url;
@@ -529,18 +542,14 @@ public class ImageCleanupService {
         int queryIdx = url.indexOf('?');
         String baseUrl = queryIdx > 0 ? url.substring(0, queryIdx) : url;
 
-        // 替换错误 IP 为 localhost
         try {
             java.net.URL u = new java.net.URL(baseUrl);
-            String host = u.getHost();
-            if (!"localhost".equals(host) && !"127.0.0.1".equals(host)) {
-                return "http://localhost:9000" + u.getPath();
-            }
+            String path = u.getPath();
+            return (path == null || path.isEmpty()) ? baseUrl : path;
         } catch (Exception e) {
             // 不是标准 URL 格式，原样返回
+            return baseUrl;
         }
-
-        return baseUrl;
     }
 
     private List<String> parseImageUrls(String json) throws Exception {

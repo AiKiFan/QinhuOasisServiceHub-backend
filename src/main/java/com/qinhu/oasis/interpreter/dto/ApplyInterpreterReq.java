@@ -57,4 +57,18 @@ public class ApplyInterpreterReq {
     @NotNull
     @DecimalMin("0.00")
     private BigDecimal hourlyRate;
+
+    /**
+     * 接单联系方式（必填）
+     *
+     * <p>项目未接入微信支付，订单确认后双方走线下转账，因此译员必须留联系方式。
+     * 格式校验放宽为 6~20 位，兼容手机号与座机。</p>
+     */
+    @NotBlank(message = "{validation.contactPhone.notBlank}")
+    @Size(max = 20, message = "{validation.contactPhone.size}")
+    private String contactPhone;
+
+    /** 微信号（选填，便于线下联系） */
+    @Size(max = 50, message = "{validation.contactWechat.size}")
+    private String contactWechat;
 }

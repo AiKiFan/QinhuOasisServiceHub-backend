@@ -20,18 +20,30 @@ public class RegisterReq {
     @Pattern(regexp = "^[a-zA-Z0-9_]+$", message = "用户名只能包含字母、数字和下划线")
     private String username;
 
-    @NotBlank(message = "密码不能为空")
-    @Size(min = 6, max = 50, message = "密码长度须在 6-50 个字符之间")
+    @NotBlank(message = "{validation.password.notBlank}")
+    @Size(min = 8, max = 50, message = "{validation.password.size}")
+    @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d).+$", message = "{validation.password.complexity}")
     private String password;
 
     /** 昵称（可选，不填默认与用户名相同） */
     private String nickname;
 
-    /** 手机号（可选，用于找回密码） */
-    @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确")
+    /**
+     * 手机号（必填，唯一）
+     *
+     * <p>作为账号找回与联系的重要凭据，注册时必须填写。
+     * 历史账号若为空，由数据迁移脚本补录。</p>
+     */
+    @NotBlank(message = "{validation.phone.notBlank}")
+    @Pattern(regexp = "^1[3-9]\\d{9}$", message = "{validation.phone.format}")
     private String phone;
 
-    /** 邮箱（可选） */
-    @Email(message = "邮箱格式不正确")
+    /**
+     * 邮箱（必填，唯一）
+     *
+     * <p>找回密码的验证码发到这里，所以不能空缺——否则该账号一旦忘记密码就无法自助找回。</p>
+     */
+    @NotBlank(message = "{validation.email.notBlank}")
+    @Email(message = "{validation.email.format}")
     private String email;
 }

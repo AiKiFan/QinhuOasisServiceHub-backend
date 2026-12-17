@@ -70,6 +70,9 @@ public class InterpreterServiceImpl implements InterpreterService {
         profile.setIntroductionEn(req.getIntroductionEn());
         profile.setServiceTypes(req.getServiceTypes());
         profile.setHourlyRate(req.getHourlyRate());
+        // 联系方式用于订单确认后的线下转账，申请时为必填项
+        profile.setContactPhone(req.getContactPhone());
+        profile.setContactWechat(req.getContactWechat());
         profile.setStatus(InterpreterStatus.PENDING);
         profileMapper.insert(profile);
         log.info("Interpreter application submitted: profileId={}, userId={}", profile.getId(), userId);
@@ -167,7 +170,13 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order.getStatus() != OrderStatus.PENDING) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        orderMapper.updateStatus(orderId, OrderStatus.ACCEPTED);
+        // 条件接单：数据库层再次约束 status 必须仍为 PENDING。
+        // 前置查询到这里之间有窗口，并发接单/取消时只有第一个请求能成功。
+        int affected = orderMapper.acceptOrderConditionally(
+                orderId, userId, OrderStatus.ACCEPTED, OrderStatus.PENDING);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order accepted: orderId={}, interpreterId={}", orderId, userId);
     }
 
@@ -191,7 +200,13 @@ public class InterpreterServiceImpl implements InterpreterService {
         order.setCancelledBy(cancelledBy);
         order.setCancelReason(reason);
         order.setStatus(OrderStatus.CANCELLED);
-        orderMapper.updateById(order);
+        // 条件取消：SQL 中约束 status 仍处于可取消状态(0=待接单/1=已接单)。
+        // 若无条件写入 CANCELLED，译员接单与游客取消并发时，后写方会覆盖先写方。
+        int affected = orderMapper.cancelOrderConditionally(
+                orderId, OrderStatus.CANCELLED, cancelledBy, reason);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order cancelled: orderId={}, operatorId={}, cancelledBy={}, reason={}", orderId, userId, cancelledBy, reason);
     }
 
@@ -232,7 +247,12 @@ public class InterpreterServiceImpl implements InterpreterService {
         order.setCancelledBy("interpreter");
         order.setCancelReason(reason);
         order.setStatus(OrderStatus.CANCELLED);
-        orderMapper.updateById(order);
+        // 条件拒绝：与 cancelOrder 共用同一条件更新，约束 status 仍为 0/1
+        int affected = orderMapper.cancelOrderConditionally(
+                orderId, OrderStatus.CANCELLED, "interpreter", reason);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order rejected: orderId={}, interpreterId={}, reason={}", orderId, userId, reason);
     }
 
@@ -249,8 +269,43 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order.getStatus() != OrderStatus.ACCEPTED && order.getStatus() != OrderStatus.IN_PROGRESS) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        orderMapper.updateStatus(orderId, OrderStatus.COMPLETED);
+        // 条件完成：约束 status 仍处于 1/2，避免把已取消订单改成已完成
+        int affected = orderMapper.completeOrderConditionally(orderId, OrderStatus.COMPLETED);
+        if (affected == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
         log.info("Interpreter order completed: orderId={}, interpreterId={}", orderId, userId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmPaymentReceived(Long orderId, Long userId) {
+        BizOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
+        }
+        // 只有该订单的译员能确认收款——下单人不能自己说自己付了
+        if (!userId.equals(order.getInterpreterId())) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        // 只有已接单及之后的状态才允许确认收款；CANCELLED=4 比 ACCEPTED=1 大，
+        // 不能用大小比较，否则已取消订单会被误判为可确认
+        if (!isSettledStatus(order.getStatus())) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        if (order.getPaidAmount() != null
+                && order.getPaidAmount().compareTo(java.math.BigDecimal.ZERO) > 0) {
+            throw new BizException(ResultCode.PAYMENT_ALREADY_CONFIRMED,
+                    i18nUtil.msg(ResultCode.PAYMENT_ALREADY_CONFIRMED));
+        }
+        // 条件更新兜底：并发重复点击时只有第一次生效，金额不会被覆盖
+        int affected = orderMapper.markPaidConditionally(orderId, order.getTotalAmount());
+        if (affected == 0) {
+            throw new BizException(ResultCode.PAYMENT_ALREADY_CONFIRMED,
+                    i18nUtil.msg(ResultCode.PAYMENT_ALREADY_CONFIRMED));
+        }
+        log.info("Interpreter payment confirmed: orderId={}, interpreterId={}, amount={}",
+                orderId, userId, order.getTotalAmount());
     }
 
     @Override
@@ -429,9 +484,63 @@ public class InterpreterServiceImpl implements InterpreterService {
         } else {
             list = orderMapper.selectByInterpreterId(userId, 0, 100);
         }
-        return list.stream()
-                .filter(vo -> vo.getId().equals(orderId))
+        InterpreterOrderVO vo = list.stream()
+                .filter(item -> item.getId().equals(orderId))
                 .findFirst()
                 .orElseThrow(() -> new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND)));
+
+        fillInterpreterContact(vo, order);
+        return vo;
+    }
+
+    /**
+     * 按订单状态下发译员联系方式
+     *
+     * <p>项目未接入微信支付，双方在译员接单后走线下转账，因此需要交换联系方式。
+     * 但联系方式属于敏感信息，必须卡住时机：</p>
+     * <ul>
+     *   <li>订单状态为待接单(0) → <b>不下发</b>。译员还没答应接单，
+     *       此时给出电话只会促成绕开平台的私下交易与骚扰。</li>
+     *   <li>订单状态为已取消(4)/退款相关(5,6) → <b>不下发</b>。
+     *       订单已终结，再给联系方式只会带来后续骚扰。</li>
+     *   <li>已接单(1)/进行中(2)/已完成(3) → 下发，仅限订单双方
+     *       （调用方已通过订单归属校验）。</li>
+     * </ul>
+     *
+     * <p><b>不能用 {@code status >= ACCEPTED} 判断</b>：状态值不是单调递增的语义，
+     * CANCELLED=4 比 COMPLETED=3 大，用大小比较会把已取消订单误判为可见。</p>
+     *
+     * @param vo    订单 VO
+     * @param order 订单实体，用于判断状态与查译员档案
+     */
+    private void fillInterpreterContact(InterpreterOrderVO vo, BizOrder order) {
+        if (!isSettledStatus(order.getStatus())) {
+            return;
+        }
+        InterpreterProfile profile = profileMapper.selectByUserId(order.getInterpreterId());
+        if (profile == null) {
+            return;
+        }
+        vo.setInterpreterContactPhone(profile.getContactPhone());
+        vo.setInterpreterContactWechat(profile.getContactWechat());
+    }
+
+    /**
+     * 判断订单是否处于「已成交」状态：已接单、进行中、已完成
+     *
+     * <p>这两处都依赖它：联系方式下发与线下收款确认。二者共同的语义是
+     * "译员已答应接单，交易成立"。</p>
+     *
+     * <p>显式白名单而非大小比较——状态值不是单调递进的，
+     * {@code CANCELLED=4} 比 {@code COMPLETED=3} 大，用 {@code >=} 会把
+     * 已取消订单误判为可交易。将来新增状态也不会被意外纳入。</p>
+     */
+    private boolean isSettledStatus(Integer status) {
+        if (status == null) {
+            return false;
+        }
+        return status == OrderStatus.ACCEPTED
+                || status == OrderStatus.IN_PROGRESS
+                || status == OrderStatus.COMPLETED;
     }
 }

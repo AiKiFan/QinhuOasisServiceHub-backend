@@ -93,6 +93,63 @@ public interface InterpreterOrderMapper {
                     @Param("status") Integer status);
 
     /**
+     * 条件接单：仅当订单当前状态等于 {@code expectedStatus} 时才允许接单
+     * <p>并发兜底。前置查询与写库之间存在窗口，两个并发请求可能都读到 PENDING，
+     * 数据库层条件更新保证只有第一个能成功，防止重复接单或覆盖他人写入的状态。</p>
+     *
+     * @param id             订单 ID
+     * @param interpreterId  接单译员的用户 ID
+     * @param status         目标状态（OrderStatus.ACCEPTED）
+     * @param expectedStatus 期望的原状态（OrderStatus.PENDING）
+     * @return 受影响行数，0 表示订单状态已被并发请求改变
+     */
+    int acceptOrderConditionally(@Param("id") Long id,
+                                 @Param("interpreterId") Long interpreterId,
+                                 @Param("status") Integer status,
+                                 @Param("expectedStatus") Integer expectedStatus);
+
+    /**
+     * 条件取消：仅当订单当前状态等于 {@code expectedStatus} 时才允许取消
+     * <p>不允许无条件下 {@code status = CANCELLED}，否则译员接单与游客取消并发时，
+     * 后写的一方会覆盖先写的一方，导致已接单订单被静默取消。</p>
+     *
+     * @param id             订单 ID
+     * @param status         目标状态（OrderStatus.CANCELLED）
+     * @param cancelledBy    取消方标识：user / interpreter
+     * @param cancelReason   取消原因
+     * @return 受影响行数，0 表示订单状态已被并发请求改变
+     */
+    int cancelOrderConditionally(@Param("id") Long id,
+                                 @Param("status") Integer status,
+                                 @Param("cancelledBy") String cancelledBy,
+                                 @Param("cancelReason") String cancelReason);
+
+    /**
+     * 条件完成：仅当订单仍处于已接单(1)或进行中(2)时才允许完成
+     * <p>与接单/取消同理，避免并发请求把已取消订单改成已完成。</p>
+     *
+     * @param id     订单 ID
+     * @param status 目标状态（OrderStatus.COMPLETED）
+     * @return 受影响行数，0 表示订单状态已被并发请求改变
+     */
+    int completeOrderConditionally(@Param("id") Long id,
+                                   @Param("status") Integer status);
+
+    /**
+     * 标记线下转账已到账
+     *
+     * <p>项目未接入微信支付，双方在线下转账后由<b>译员</b>确认收款。
+     * 条件更新，仅当订单处于已接单(1)/进行中(2)/已完成(3)且尚未标记到账时生效，
+     * 因此重复点击或并发确认只会成功一次，不会把已到账金额覆盖成别的值。</p>
+     *
+     * @param id         订单 ID
+     * @param paidAmount 实收金额（由调用方按订单金额判定后传入）
+     * @return 受影响行数，0 表示订单状态不符或已确认过
+     */
+    int markPaidConditionally(@Param("id") Long id,
+                              @Param("paidAmount") java.math.BigDecimal paidAmount);
+
+    /**
      * 更新订单实体（通用更新方法）
      *
      * @param order 订单实体

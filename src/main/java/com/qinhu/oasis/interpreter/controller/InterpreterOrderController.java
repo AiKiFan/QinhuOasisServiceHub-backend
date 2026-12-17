@@ -2,6 +2,7 @@ package com.qinhu.oasis.interpreter.controller;
 
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.idempotent.Idempotent;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.Result;
 import com.qinhu.oasis.common.result.ResultCode;
@@ -12,6 +13,7 @@ import com.qinhu.oasis.interpreter.dto.InterpreterOrderVO;
 import com.qinhu.oasis.interpreter.service.InterpreterService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,12 +36,20 @@ public class InterpreterOrderController {
     private final InterpreterService interpreterService;
     private final I18nUtil i18nUtil;
 
+    /** 模拟支付开关，默认关闭；仅本地演示流程时开启 */
+    @Value("${app.payment.mock-enabled:false}")
+    private boolean mockPaymentEnabled;
+
     /**
      * 预约译员服务，创建翻译订单（需登录）
+     *
+     * <p>标注 {@link Idempotent}：客户端连点、网络重试都会带上同一个
+     * {@code Idempotency-Key}，重复请求在拦截器层即被拒绝，不会产生多条订单。</p>
      *
      * @param req 预约参数
      * @return 新建订单 VO
      */
+    @Idempotent
     @PostMapping
     public Result<InterpreterOrderVO> bookInterpreter(@Valid @RequestBody BookInterpreterReq req) {
         Long userId = requireLogin();
@@ -131,6 +141,43 @@ public class InterpreterOrderController {
     public Result<Void> completeOrder(@PathVariable Long id) {
         Long userId = requireLogin();
         interpreterService.completeOrder(id, userId);
+        return Result.ok(null);
+    }
+
+    /**
+     * 译员确认已收到线下转账（需登录，且必须是该订单的译员）
+     *
+     * <p>项目未接入微信支付，双方线下转账后由译员确认收款，将实付金额记为订单金额。
+     * 下单人不能调用此接口——"自己说自己付了"没有意义。</p>
+     *
+     * @param id 订单 ID
+     * @return 操作结果
+     */
+    @PostMapping("/{id}/confirm-payment")
+    public Result<Void> confirmPayment(@PathVariable Long id) {
+        Long userId = requireLogin();
+        interpreterService.confirmPaymentReceived(id, userId);
+        return Result.ok(null);
+    }
+
+    /**
+     * 模拟支付（仅演示用，由 {@code app.payment.mock-enabled} 开关控制）
+     *
+     * <p>真实微信支付需要企业资质与已备案的 HTTPS 域名，本项目未接入。
+     * 此接口只为让订单状态机在演示时能跑完整流程，<b>不涉及任何真实资金</b>。</p>
+     *
+     * <p>开关默认关闭；生产环境保持关闭时该接口直接返回业务错误，不会生效。</p>
+     *
+     * @param id 订单 ID
+     * @return 操作结果
+     */
+    @PostMapping("/{id}/mock-pay")
+    public Result<Void> mockPay(@PathVariable Long id) {
+        Long userId = requireLogin();
+        if (!mockPaymentEnabled) {
+            throw new BizException(ResultCode.FORBIDDEN, "模拟支付未开启");
+        }
+        interpreterService.confirmPaymentReceived(id, userId);
         return Result.ok(null);
     }
 

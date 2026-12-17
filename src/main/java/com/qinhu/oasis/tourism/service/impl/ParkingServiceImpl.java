@@ -7,7 +7,10 @@ import com.qinhu.oasis.common.constant.OrderType;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.sys.entity.SysUser;
+import com.qinhu.oasis.sys.mapper.SysUserMapper;
 import com.qinhu.oasis.tourism.dto.BookSpotReq;
+import com.qinhu.oasis.tourism.dto.ParkingOccupantVO;
 import com.qinhu.oasis.tourism.dto.ParkingSpotVO;
 import com.qinhu.oasis.tourism.dto.ZoneVO;
 import com.qinhu.oasis.tourism.entity.BizOrder;
@@ -46,10 +49,16 @@ public class ParkingServiceImpl implements ParkingService {
  /** 锁持有超时时间（秒） */
  private static final long LOCK_TIMEOUT_SECONDS = 5L;
 
+ /** 车位状态：空闲 */
+ private static final int SPOT_STATUS_FREE = 0;
+ /** 车位状态：已占用 */
+ private static final int SPOT_STATUS_OCCUPIED = 1;
+
  private final ParkingSpaceMapper parkingSpaceMapper;
  private final BizOrderMapper bizOrderMapper;
  private final StringRedisTemplate stringRedisTemplate;
  private final I18nUtil i18nUtil;
+ private final SysUserMapper sysUserMapper;
 
  @org.springframework.beans.factory.annotation.Autowired(required = false)
  private com.qinhu.oasis.tourism.mapper.ParkingSpotMapper parkingSpotMapper;
@@ -70,10 +79,12 @@ public class ParkingServiceImpl implements ParkingService {
  }
 
  @Override
- public List<ParkingSpotVO> getZoneSpots(Long zoneId) {
+ public List<ParkingSpotVO> getZoneSpots(Long zoneId, Long requesterId) {
  if (parkingSpotMapper == null) return List.of();
  List<com.qinhu.oasis.tourism.entity.ParkingSpot> spots = parkingSpotMapper.selectByZoneId(zoneId);
- return spots.stream().map(this::toSpotVO).collect(Collectors.toList());
+ return spots.stream()
+ .map(s -> toSpotVO(s, requesterId))
+ .collect(Collectors.toList());
  }
 
  @Override
@@ -112,9 +123,16 @@ public class ParkingServiceImpl implements ParkingService {
  order.setStatus(OrderStatus.PENDING);
  bizOrderMapper.insert(order);
 
- // 更新车位状态为已占用
- parkingSpotMapper.updateSpot(req.getSpotId(), 1,
- req.getVehicleNo(), userId, order.getId(), now, null);
+ // 条件更新车位状态为已占用：仅当仍为空闲(status=0)时才成功
+ // 这是防止并发超卖的关键兜底——分布式锁在事务提交前于 finally 中释放，
+ // 存在并发窗口；数据库层的乐观条件更新保证同一车位只有一个请求能写入成功。
+ int affected = parkingSpotMapper.updateSpotConditionally(
+ req.getSpotId(), SPOT_STATUS_FREE, SPOT_STATUS_OCCUPIED,
+ req.getVehicleNo(), userId, order.getId(), now);
+ if (affected == 0) {
+ // 车位已被他人抢占，抛异常触发事务回滚（本次订单随之回滚）
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "车位已被占用，请重新选择");
+ }
 
  return toSpotVO(parkingSpotMapper.selectById(req.getSpotId()));
  } finally {
@@ -136,18 +154,19 @@ public class ParkingServiceImpl implements ParkingService {
  throw new BizException(ResultCode.FORBIDDEN, "只能结算自己预约的车位");
  }
 
- // 计算实际时长（向上取整，不足1小时按1小时算）
+ // 计算实际时长与费用（向上取整，不足1小时按1小时算）
  LocalDateTime actualEnd = LocalDateTime.now();
- LocalDateTime start = spot.getStartTime() != null ? spot.getStartTime() : actualEnd;
+ int hours = calcParkedHours(spot.getStartTime(), actualEnd);
+ BigDecimal totalFee = calcFee(spot.getZoneId(), hours);
 
- long minutes = ChronoUnit.MINUTES.between(start, actualEnd);
- int hours = (int) Math.ceil(minutes / 60.0);
- if (hours < 1) hours = 1;
-
- // 计算费用
- ParkingSpace space = parkingSpaceMapper.selectById(spot.getZoneId());
- BigDecimal hourlyRate = space.getHourlyRate();
- BigDecimal totalFee = hourlyRate.multiply(BigDecimal.valueOf(hours));
+ // 条件重置车位为空闲：仅当车位仍处于占用(status=1)时才成功。
+ // 这是防重复结算的数据库层兜底——分布式锁在事务提交前释放，
+ // 双击或并发结算时只有第一个请求能把车位重置成功，其余影响行数为 0。
+ // 必须放在订单结算之前：只有真正抢到"释放权"的请求才允许改订单金额与状态。
+ int released = parkingSpotMapper.resetSpotConditionally(spotId);
+ if (released == 0) {
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位已结算或已被释放，请刷新后重试");
+ }
 
  // 更新订单状态为已完成
  if (spot.getOrderId() != null) {
@@ -161,9 +180,6 @@ public class ParkingServiceImpl implements ParkingService {
  }
  }
 
- // 重置车位为空闲
- parkingSpotMapper.resetSpot(spotId);
-
  ParkingSpotVO vo = toSpotVO(parkingSpotMapper.selectById(spotId));
  vo.setTotalAmount(totalFee);
  vo.setNormalFee(totalFee);
@@ -173,7 +189,118 @@ public class ParkingServiceImpl implements ParkingService {
  return vo;
  }
 
+ @Override
+ public ParkingOccupantVO getSpotOccupant(Long spotId) {
+ if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, "车位模块未初始化");
+
+ com.qinhu.oasis.tourism.entity.ParkingSpot spot = parkingSpotMapper.selectById(spotId);
+ if (spot == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
+ // 空闲车位没有占用者
+ if (spot.getStatus() == null || spot.getStatus() == SPOT_STATUS_FREE) {
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位当前空闲，无占用者");
+ }
+ if (spot.getUserId() == null) {
+ throw new BizException(ResultCode.NOT_FOUND, "该车位未记录占用者信息");
+ }
+
+ SysUser occupant = sysUserMapper.selectById(spot.getUserId());
+ if (occupant == null) {
+ throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg(ResultCode.USER_NOT_EXIST));
+ }
+
+ ParkingOccupantVO vo = new ParkingOccupantVO();
+ vo.setSpotId(spot.getId());
+ vo.setSpotCode(spot.getSpotCode());
+ vo.setVehicleNo(spot.getVehicleNo());
+ vo.setStartTime(spot.getStartTime());
+ vo.setPlannedEndTime(spot.getPlannedEndTime());
+
+ // 占用者身份
+ vo.setUserId(occupant.getId());
+ vo.setNickname(occupant.getNickname());
+ vo.setUsername(occupant.getUsername());
+ vo.setPhone(occupant.getPhone());
+ vo.setEmail(occupant.getEmail());
+
+ // 停车时长与预估费用：任一前置数据缺失都留空，不阻断整体查询
+ if (spot.getStartTime() != null) {
+ int hours = calcParkedHours(spot.getStartTime(), LocalDateTime.now());
+ vo.setParkedHours(hours);
+ vo.setEstimatedFee(calcFee(spot.getZoneId(), hours));
+ }
+
+ // 关联订单：可能不存在（未落单或被软删），此时订单字段留空而非报错
+ if (spot.getOrderId() != null) {
+ BizOrder order = bizOrderMapper.selectById(spot.getOrderId());
+ if (order != null) {
+ vo.setOrderNo(order.getOrderNo());
+ vo.setOrderStatus(order.getStatus());
+ vo.setTotalAmount(order.getTotalAmount());
+ vo.setPaidAmount(order.getPaidAmount());
+ }
+ }
+
+ return vo;
+ }
+
  // ───────────── 私有辅助方法 ─────────────
+
+ /**
+ * 计算已停时长（小时，向上取整，不足 1 小时按 1 小时）
+ * <p>抽取自 settleSpot，管理员详情与结算共用同一口径，避免两处实现漂移。</p>
+ *
+ * @param start 入场时间
+ * @param end   截止时间
+ * @return 计费小时数
+ */
+ private int calcParkedHours(LocalDateTime start, LocalDateTime end) {
+ if (start == null) return 0;
+ long minutes = ChronoUnit.MINUTES.between(start, end);
+ int hours = (int) Math.ceil(minutes / 60.0);
+ return Math.max(hours, 1);
+ }
+
+ /**
+ * 按区域费率与小时数计算费用
+ *
+ * @param zoneId 区域 ID
+ * @param hours  计费小时数
+ * @return 费用；区域不存在或未配置费率时返回 null
+ */
+ private BigDecimal calcFee(Long zoneId, int hours) {
+ ParkingSpace space = parkingSpaceMapper.selectById(zoneId);
+ if (space == null || space.getHourlyRate() == null) return null;
+ return space.getHourlyRate().multiply(BigDecimal.valueOf(hours));
+ }
+
+ /**
+ * 转换为车位 VO，并按归属过滤隐私字段
+ *
+ * <p>车位列表接口允许匿名访问。车牌号、车主用户 ID、入场时间属于占用者的
+ * 个人信息，只有在该车位归属当前请求者时才下发；否则前端的脱敏只是显示层
+ * 遮蔽，直接调接口仍能拿到明文。</p>
+ *
+ * <p>注意过滤依据是<b>归属</b>而非角色：普通用户结算自己的车位时，
+ * 需要 startTime 计算时长与费用、需要 vehicleNo 展示车牌，一并剔除会弄坏结算。</p>
+ *
+ * @param spot        车位实体
+ * @param requesterId 当前请求者用户 ID，未登录为 null
+ * @return 过滤后的车位 VO
+ */
+ private ParkingSpotVO toSpotVO(com.qinhu.oasis.tourism.entity.ParkingSpot spot, Long requesterId) {
+ ParkingSpotVO vo = toSpotVO(spot);
+ boolean isOwnSpot = requesterId != null
+ && spot.getUserId() != null
+ && requesterId.equals(spot.getUserId());
+ if (!isOwnSpot) {
+ vo.setVehicleNo(null);
+ vo.setUserId(null);
+ vo.setStartTime(null);
+ vo.setPlannedEndTime(null);
+ vo.setActualEndTime(null);
+ }
+ return vo;
+ }
 
  private ParkingSpotVO toSpotVO(com.qinhu.oasis.tourism.entity.ParkingSpot spot) {
  ParkingSpotVO vo = new ParkingSpotVO();

@@ -45,4 +45,39 @@ public interface SysUserService {
      * @return 更新后的用户信息视图对象
      */
     UserInfoVO updateUserInfo(Long userId, UpdateUserReq req);
+
+    /**
+     * 发送邮箱验证码
+     *
+     * <p>按场景（找回密码 / 已登录改密）分别限流与隔离，验证码不通用。</p>
+     *
+     * @param req 邮箱与场景
+     */
+    void sendVerifyCode(SendVerifyCodeReq req);
+
+    /**
+     * 已登录用户修改密码
+     *
+     * <p>以邮箱验证码作为账号归属证明，旧密码为选填（用户可能已忘记）。
+     * 修改成功后该用户的所有旧 Token 立即失效。</p>
+     *
+     * @param userId 当前登录用户 ID
+     * @param req    改密参数
+     */
+    void changePassword(Long userId, ChangePasswordReq req);
+
+    /**
+     * 忘记密码 - 重置密码（无需登录）
+     *
+     * @param req 账号、邮箱、验证码与新密码
+     */
+    void resetPassword(ResetPasswordReq req);
+
+    /**
+     * 换绑手机号（需登录）
+     *
+     * @param userId 当前登录用户 ID
+     * @param req    新手机号与邮箱验证码
+     */
+    void bindContact(Long userId, BindContactReq req);
 }

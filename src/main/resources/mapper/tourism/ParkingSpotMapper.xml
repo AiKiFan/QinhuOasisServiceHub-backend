@@ -19,19 +19,10 @@
  SELECT * FROM parking_spot WHERE status = 1
  </select>
 
- <update id="updateSpot">
- UPDATE parking_spot
- SET status = #{status},
- vehicle_no = #{vehicleNo},
- user_id = #{userId},
- order_id = #{orderId},
- start_time = #{startTime},
- planned_end_time = #{plannedEndTime},
- update_time = NOW()
- WHERE id = #{id}
- </update>
-
- <update id="resetSpot">
+ <!-- 条件重置：仅当车位仍处于「已占用(1) 或 超时(2)」时才重置为空闲（结算并发兜底）
+ 注意不能只判断 status = 1：settleSpot 允许结算超时车位（status=2），
+ 若限定为 1 会导致超时车位永远无法结算。 -->
+ <update id="resetSpotConditionally">
  UPDATE parking_spot
  SET status = 0,
  vehicle_no = NULL,
@@ -41,7 +32,19 @@
  planned_end_time = NULL,
  actual_end_time = NOW(),
  update_time = NOW()
- WHERE id = #{id}
+ WHERE id = #{id} AND status IN (1, 2)
+ </update>
+
+ <!-- 条件更新：仅当当前状态等于期望状态时才占用（乐观并发控制，防超卖） -->
+ <update id="updateSpotConditionally">
+ UPDATE parking_spot
+ SET status = #{status},
+ vehicle_no = #{vehicleNo},
+ user_id = #{userId},
+ order_id = #{orderId},
+ start_time = #{startTime},
+ update_time = NOW()
+ WHERE id = #{id} AND status = #{expectedStatus}
  </update>
 
  <select id="countFreeByZone" resultType="int">

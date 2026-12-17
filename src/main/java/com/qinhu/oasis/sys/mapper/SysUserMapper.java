@@ -31,6 +31,22 @@ public interface SysUserMapper {
     SysUser selectByUsername(String username);
 
     /**
+     * 根据手机号查询用户（找回密码时按手机号定位账号）
+     *
+     * @param phone 手机号
+     * @return 用户实体，不存在时返回 null
+     */
+    SysUser selectByPhone(String phone);
+
+    /**
+     * 根据邮箱查询用户（找回密码时按邮箱定位账号）
+     *
+     * @param email 邮箱
+     * @return 用户实体，不存在时返回 null
+     */
+    SysUser selectByEmail(String email);
+
+    /**
      * 插入新用户
      *
      * @param user 用户实体（插入后回填 id）
@@ -80,4 +96,25 @@ public interface SysUserMapper {
      * 查询所有有头像的用户（用于图片清理）
      */
     List<SysUser> selectAllForCleanup();
+
+    /**
+     * 自增令牌版本，使该用户已签发的所有 JWT 立即失效
+     * <p>用于改密、改角色、禁用账号等需要强制重新登录的场景。</p>
+     *
+     * @param id 用户 ID
+     * @return 受影响行数
+     */
+    int incrementTokenVersion(@Param("id") Long id);
+
+    /**
+     * 更新手机号与邮箱（换绑操作）
+     *
+     * @param id    用户 ID
+     * @param phone 新手机号
+     * @param email 邮箱（换绑手机号时保持不变）
+     * @return 影响行数
+     */
+    int updateContact(@Param("id") Long id,
+                      @Param("phone") String phone,
+                      @Param("email") String email);
 }

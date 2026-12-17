@@ -99,6 +99,25 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
+        <!-- 邮件发送：找回密码走邮箱验证码 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+
+        <!-- Argon2id 密码哈希（仅用 crypto 模块，不引入完整 Spring Security） -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+            <version>6.5.11</version>
+        </dependency>
+        <!-- Argon2PasswordEncoder 的底层实现依赖 BouncyCastle -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>1.78.1</version>
+        </dependency>
+
         <!-- Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -120,6 +139,26 @@
                         </exclude>
                     </excludes>
                 </configuration>
+            </plugin>
+
+            <!--
+              测试分层约定：
+                mvn test    → 仅跑单元测试（*Test，纯 Mockito，无需外部服务）
+                mvn verify  → 单元测试 + 集成/冒烟测试（*IT，需本机 MySQL + Redis）
+              集成与冒烟测试需要真实数据库，故由 failsafe 绑定在 verify 阶段执行，
+              不阻塞只需要快速反馈的 mvn test。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
         <!-- 确保 mapper XML 被打包 -->

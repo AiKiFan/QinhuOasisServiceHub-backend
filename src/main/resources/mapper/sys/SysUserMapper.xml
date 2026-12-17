@@ -17,6 +17,7 @@
         <result column="locale"          property="locale"/>
         <result column="last_login_ip"   property="lastLoginIp"/>
         <result column="last_login_time" property="lastLoginTime"/>
+        <result column="token_version"   property="tokenVersion"/>
         <result column="create_time"     property="createTime"/>
         <result column="update_time"     property="updateTime"/>
         <result column="deleted"         property="deleted"/>
@@ -25,7 +26,7 @@
     <select id="selectById" resultMap="BaseResultMap">
         SELECT id, username, password, phone, email, nickname, avatar,
                role, status, locale, last_login_ip, last_login_time,
-               create_time, update_time, deleted
+               token_version, create_time, update_time, deleted
         FROM sys_user
         WHERE id = #{id}
     </select>
@@ -33,9 +34,27 @@
     <select id="selectByUsername" resultMap="BaseResultMap">
         SELECT id, username, password, phone, email, nickname, avatar,
                role, status, locale, last_login_ip, last_login_time,
-               create_time, update_time, deleted
+               token_version, create_time, update_time, deleted
         FROM sys_user
         WHERE username = #{username}
+        LIMIT 1
+    </select>
+
+    <select id="selectByPhone" resultMap="BaseResultMap">
+        SELECT id, username, password, phone, email, nickname, avatar,
+               role, status, locale, last_login_ip, last_login_time,
+               token_version, create_time, update_time, deleted
+        FROM sys_user
+        WHERE phone = #{phone} AND deleted = 0
+        LIMIT 1
+    </select>
+
+    <select id="selectByEmail" resultMap="BaseResultMap">
+        SELECT id, username, password, phone, email, nickname, avatar,
+               role, status, locale, last_login_ip, last_login_time,
+               token_version, create_time, update_time, deleted
+        FROM sys_user
+        WHERE email = #{email} AND deleted = 0
         LIMIT 1
     </select>
 
@@ -52,8 +71,13 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 改角色同时自增令牌版本，使旧 JWT 立即失效（降权/提权即时生效） -->
     <update id="updateRole">
-        UPDATE sys_user SET role = #{role} WHERE id = #{id}
+        UPDATE sys_user
+        SET role          = #{role},
+            token_version = token_version + 1,
+            update_time   = NOW()
+        WHERE id = #{id}
     </update>
 
     <update id="updateById">
@@ -65,10 +89,12 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 改密同时自增令牌版本，使旧 JWT 立即失效（避免调用方漏加） -->
     <update id="updatePassword">
         UPDATE sys_user
-        SET password    = #{password},
-            update_time  = NOW()
+        SET password      = #{password},
+            token_version = token_version + 1,
+            update_time   = NOW()
         WHERE id = #{id}
     </update>
 
@@ -80,5 +106,23 @@
         FROM sys_user
         WHERE avatar IS NOT NULL AND avatar != ''
     </select>
+
+    <!-- 自增令牌版本：改密/改角色/禁用时调用，令旧 JWT 立即失效 -->
+    <update id="incrementTokenVersion">
+        UPDATE sys_user
+        SET token_version = token_version + 1,
+            update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <!-- 换绑联系方式。同时自增令牌版本：换绑是敏感操作，令旧 Token 失效以强制重新登录 -->
+    <update id="updateContact">
+        UPDATE sys_user
+        SET phone         = #{phone},
+            email         = #{email},
+            token_version = token_version + 1,
+            update_time   = NOW()
+        WHERE id = #{id}
+    </update>
 
 </mapper>

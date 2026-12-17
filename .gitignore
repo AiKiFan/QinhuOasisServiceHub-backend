@@ -1,6 +1,10 @@
 # --- 编译产出 (必须忽略) ---
 target/
+out/
 *.class
+# 根目录下随手写的临时验证类（不应提交）
+/TestBCrypt.java
+/TestBCrypt.class
 
 # --- IDEA 配置文件 (建议忽略) ---
 .idea/
@@ -19,7 +23,16 @@ Thumbs.db
 # --- 日志与临时文件 ---
 *.log
 tmp/
+# JVM 崩溃日志（形如 hs_err_pid12345.log，*.log 已覆盖，此处显式声明以防规则调整）
+hs_err_pid*.log
+replay_pid*.log
 
 # --- 本地敏感配置（包含数据库密码、API私钥等，禁止提交）---
 **/application-local.yml
 **/application-secret.yml
+# 生产密钥文件（凭据请通过环境变量注入，不要写进仓库）
+.env
+.env.*
+# 模板文件不含真实凭据，需要入库供部署参考
+!.env.example
+**/application-prod-local.yml

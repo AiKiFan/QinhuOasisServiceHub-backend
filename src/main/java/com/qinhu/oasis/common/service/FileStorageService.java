@@ -7,7 +7,6 @@ import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -37,15 +36,12 @@ public class FileStorageService {
     private final MinioClient minioClient;
     private final I18nUtil i18nUtil;
 
-    @Value("${minio.endpoint}")
-    private String endpoint;
-
     /**
      * 上传图片文件到指定 Bucket
      *
      * @param file   上传的文件（仅允许 JPEG/PNG/WebP/GIF）
      * @param bucket Minio Bucket 名称
-     * @return 文件访问 URL（直接路径，不依赖预签名，永不过期）
+     * @return 文件的相对访问路径，形如 {@code /bucket/20260524/xxx.jpg}
      */
     public String uploadImage(MultipartFile file, String bucket) {
         String contentType = file.getContentType();
@@ -68,47 +64,14 @@ public class FileStorageService {
                             .build()
             );
 
-            // 返回 MinIO 直接访问 URL（公共读桶，永不过期）
-            // 格式：http://localhost:9000/bucket/20260524/xxx.jpg
-            return endpoint + "/" + bucket + "/" + objectName;
+            // 只返回相对路径，不拼 minio.endpoint。
+            // 拼上 endpoint 会把主机地址固化进数据库，部署环境一变（换 IP 或上域名）
+            // 历史图片全部失效；相对路径交由前端按当前可访问地址拼接，与部署环境解耦。
+            return "/" + bucket + "/" + objectName;
         } catch (Exception e) {
             log.error("Minio upload failed: bucket={}, object={}", bucket, objectName, e);
             throw new BizException(ResultCode.FILE_UPLOAD_FAIL,
                     i18nUtil.msg(ResultCode.FILE_UPLOAD_FAIL));
-        }
-    }
-
-    /**
-     * 将预签名 URL 中的主机名替换为 minio.endpoint 中的可访问地址
-     * <p>MinIO 预签名 URL 的签名与主机名绑定，必须保证 URL 中的 host
-     * 与 minio.endpoint 一致，才能在所有设备上通过验签。</p>
-     */
-    private String replacePresignedUrlHost(String presignedUrl) {
-        if (presignedUrl == null || presignedUrl.isBlank()) {
-            return presignedUrl;
-        }
-        try {
-            java.net.URL original = new java.net.URL(presignedUrl);
-            java.net.URL target = new java.net.URL(endpoint);
-
-            String newHost = target.getHost();
-            int newPort = target.getPort() != -1 ? target.getPort() : target.getDefaultPort();
-
-            // 重建 URL：协议://新主机:端口/路径?查询#哈希
-            StringBuilder sb = new StringBuilder();
-            sb.append(original.getProtocol()).append("://");
-            sb.append(newHost);
-            if (newPort != -1) {
-                sb.append(":").append(newPort);
-            }
-            sb.append(original.getPath());
-            if (original.getQuery() != null) {
-                sb.append("?").append(original.getQuery());
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            log.warn("Failed to replace presigned URL host: {}", presignedUrl, e);
-            return presignedUrl;
         }
     }
 
