@@ -1,0 +1,5 @@
+# 数据库导出件含账号密码哈希与个人信息，禁止入库
+mysql-init/*.sql
+# 部署时的真实密钥
+.env
+nginx.local.conf

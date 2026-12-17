@@ -1,0 +1,181 @@
+# ================================================================
+# 沁湖驿站云服务平台 - 生产部署编排
+#
+# 服务清单：
+#   mysql    - 数据库
+#   redis    - 缓存与限流、幂等令牌
+#   minio    - 对象存储（图片），9000 端口直接暴露公网
+#   backend  - Spring Boot 应用
+#   frontend - Nginx：托管 H5 产物，同时反代 /api 到 backend
+#
+# 启动前：
+#   1. cp .env.example .env  并填入真实密钥（.env 不入库）
+#   2. 准备数据库初始化脚本到 mysql-init/（见该目录说明）
+#
+# 启动：
+#   cd deploy && docker compose up -d --build
+# ================================================================
+
+services:
+  # ── 数据库 ───────────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: qinhu-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-qinhu_oasis}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 首次启动时按文件名字典序执行，用于建库导数据
+      - ./mysql-init:/docker-entrypoint-initdb.d:ro
+    ports:
+      # 供本机 Navicat 经 SSH 隧道连接数据库。
+      # 只绑 127.0.0.1，公网无法直连，因此无需在安全组放行 3306。
+      # 用法：ssh -L 3307:127.0.0.1:3306 root@101.43.18.64 -p 22033
+      #       然后 Navicat 连 127.0.0.1:3307
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks: [qinhu-net]
+
+  # ── 缓存 ─────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: qinhu-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD}
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [qinhu-net]
+
+  # ── 对象存储 ─────────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: qinhu-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      # 9000 暴露公网：浏览器直连 MinIO 取图，是图片方案的必需项
+      - "9000:9000"
+      # 9001 是管理控制台。默认只绑本机，走 SSH 隧道访问：
+      #   ssh -L 9001:127.0.0.1:9001 root@101.43.18.64 -p 22033
+      # 若确实要公网直连，改成 "9001:9001" 并放行安全组
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [qinhu-net]
+
+  # ── 后端应用 ─────────────────────────────────────────────
+  backend:
+    build:
+      # 本文件位于后端仓库的 deploy/ 下，因此后端上下文是上一级
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        # 国内服务器构建时在 .env 填阿里云镜像，显著提速
+        MAVEN_MIRROR: ${MAVEN_MIRROR:-}
+    image: qinhu-oasis-backend:latest
+    container_name: qinhu-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # 数据库
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-qinhu_oasis}
+      MYSQL_USERNAME: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_DATABASE: 0
+      # MinIO：容器内用服务名访问
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      # JWT 与邮件
+      JWT_SECRET: ${JWT_SECRET}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      APP_MAIL_FROM: ${APP_MAIL_FROM:-}
+      # 首次启动创建管理员用；账号已存在则不会覆盖密码
+      APP_ADMIN_INIT_PASSWORD: ${APP_ADMIN_INIT_PASSWORD:-}
+      # 允许跨域的来源；前后端同源部署留空即可
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-*}
+      # 第三方密钥
+      HEFENG_PROJECT_ID: ${HEFENG_PROJECT_ID:-}
+      HEFENG_KEY_ID: ${HEFENG_KEY_ID:-}
+      HEFENG_PRIVATE_KEY: ${HEFENG_PRIVATE_KEY:-}
+      AMAP_KEY: ${AMAP_KEY:-}
+      BAIDU_APP_ID: ${BAIDU_APP_ID:-}
+      BAIDU_SECRET_KEY: ${BAIDU_SECRET_KEY:-}
+      TZ: Asia/Shanghai
+    networks: [qinhu-net]
+
+  # ── 前端（Nginx 托管 + 反代）──────────────────────────────
+  frontend:
+    build:
+      # 前端是独立仓库，与本仓库同级。若在服务器上只拉了后端仓库，
+      # 需把前端仓库克隆到同级目录（参见 README 的部署步骤）
+      context: ../../QinhuOasisServiceHub-frontend
+      dockerfile: Dockerfile
+      args:
+        # 构建期注入：图片直连 MinIO，浏览器需能访问该地址
+        VITE_MINIO_BASE_URL: ${MINIO_PUBLIC_ENDPOINT}
+        # 国内服务器构建时在 .env 填淘宝镜像，显著提速
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+    image: qinhu-oasis-frontend:latest
+    container_name: qinhu-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      # 站点入口。服务器安全组已放行 3000，故映射到 3000 而非 80
+      - "${HTTP_PORT:-3000}:80"
+    networks: [qinhu-net]
+
+volumes:
+  mysql-data:
+  redis-data:
+  minio-data:
+
+networks:
+  qinhu-net:
+    driver: bridge

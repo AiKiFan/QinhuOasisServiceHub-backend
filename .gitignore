@@ -33,4 +33,6 @@ replay_pid*.log
 # 生产密钥文件（凭据请通过环境变量注入，不要写进仓库）
 .env
 .env.*
+# 模板文件不含真实凭据，需要入库供部署参考
+!.env.example
 **/application-prod-local.yml
