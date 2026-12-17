@@ -64,6 +64,29 @@ class SmokeIT {
 
     private static String token;
 
+    /** 与 application-test.yml 中的 jwt.secret 一致，用于构造过期 Token */
+    @org.springframework.beans.factory.annotation.Value("${jwt.secret}")
+    private String jwtSecret;
+
+    /**
+     * 构造一条已过期的 Token
+     *
+     * <p>用于回归「过期 Token 不应阻断公开接口」：前端每次请求都会带上本地 Token，
+     * 一旦过期，若拦截器直接抛错，连登录接口都过不去，用户会卡死。</p>
+     */
+    private String expiredToken() {
+        java.util.Date past = new java.util.Date(System.currentTimeMillis() - 7200_000L);
+        return io.jsonwebtoken.Jwts.builder()
+                .subject("999999")
+                .claim("role", 0)
+                .claim("ver", 0)
+                .issuedAt(new java.util.Date(past.getTime() - 3600_000L))
+                .expiration(past)
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                        jwtSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .compact();
+    }
+
     private JsonNode body(MvcResult result) throws Exception {
         return objectMapper.readTree(result.getResponse().getContentAsString());
     }
@@ -381,5 +404,31 @@ class SmokeIT {
                 .andReturn();
 
         assertThat(body(result).get("code").asInt()).isNotEqualTo(CODE_OK);
+    }
+
+    @Test
+    @Order(17)
+    @DisplayName("回归：携带过期 Token 仍可登录，不被旧凭证卡死")
+    void loginSucceedsWithExpiredTokenInHeader() throws Exception {
+        // 前端 request.js 会把本地 Token 无差别塞进每个请求头，包括登录请求。
+        // 若拦截器对过期 Token 直接报错，用户会陷入「登不进去也无法重新登录」的死循环。
+        mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + expiredToken())
+                        .content("""
+                                {"username":"%s","password":"Smoke@12345"}
+                                """.formatted(SMOKE_USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(CODE_OK));
+    }
+
+    @Test
+    @Order(18)
+    @DisplayName("回归：过期 Token 访问需登录接口时按未登录处理，返回 401 而非凭证过期")
+    void expiredTokenTreatedAsAnonymousOnProtectedEndpoint() throws Exception {
+        mockMvc.perform(get("/users/me")
+                        .header("Authorization", "Bearer " + expiredToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(401));
     }
 }

@@ -18,10 +18,18 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * JWT 鉴权拦截器，解析 Authorization Header 中的 Bearer Token
  * <ul>
  *   <li>Token 有效：写入 {@link LoginUser}，允许继续请求</li>
- *   <li>Token 过期：抛出 {@link BizException}（TOKEN_EXPIRED）</li>
- *   <li>Token 无效：抛出 {@link BizException}（TOKEN_INVALID）</li>
+ *   <li>Token 过期或损坏：按未登录处理，不阻断请求</li>
  *   <li>Token 缺失：允许匿名访问，具体权限由业务层控制</li>
  * </ul>
+ *
+ * <p><b>为什么过期 Token 不直接报错：</b>本拦截器对所有路径生效，其中包含登录、注册、
+ * 找回密码等公开接口。若过期 Token 直接抛异常，客户端只要还留着那条旧 Token，
+ * 连登录请求都会被拦下——用户会陷入「登不进去且无法重新登录」的死循环。
+ * 因此这里统一降级为未登录：公开接口照常可用，需要登录的接口由业务层
+ * 抛出 {@code UNAUTHORIZED}，前端据此清理本地登录态并引导重新登录。</p>
+ *
+ * <p>账号被禁用与令牌版本不匹配仍明确报错：前者是安全事件，后者说明密码已变更，
+ * 都需要让客户端立刻丢弃 Token，静默降级反而会掩盖问题。</p>
  *
  * @author AiKiFan
  * @date 2026-04-28
@@ -50,9 +58,14 @@ public class AuthInterceptor implements HandlerInterceptor {
             verifyTokenVersion(userId, claims);
             LoginUser.set(userId, role);
         } catch (ExpiredJwtException e) {
-            throw new BizException(ResultCode.TOKEN_EXPIRED, i18nUtil.msg(ResultCode.TOKEN_EXPIRED));
+            // 过期的 Token 视为未登录，而不是拦住请求
+            log.debug("Expired token presented, treating request as anonymous");
+        } catch (BizException e) {
+            // 账号被禁用、令牌版本不匹配等安全事件：明确告知，不用静默降级掩盖
+            throw e;
         } catch (Exception e) {
-            throw new BizException(ResultCode.TOKEN_INVALID, i18nUtil.msg(ResultCode.TOKEN_INVALID));
+            // 签名错误、格式损坏等：同样按未登录处理
+            log.debug("Invalid token presented, treating request as anonymous");
         }
         return true;
     }
