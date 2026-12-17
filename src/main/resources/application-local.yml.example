@@ -45,6 +45,10 @@ app:
   mail:
     from: ""                    # 发件人地址，留空则用 spring.mail.username
     log-fallback-enabled: false # 未配 SMTP 时是否把验证码打到日志（仅本地开发设 true）
+  # 模拟支付：本地演示订单流程时设 true。上游 application.yml 已默认 false，
+  # 此处显式声明，避免误开后带上线。
+  payment:
+    mock-enabled: false
 
 # ── 第三方 API 密钥 ───────────────────────────────────────
 third-party:
