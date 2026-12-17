@@ -52,6 +52,26 @@ spring:
     time-zone: Asia/Shanghai
     default-property-inclusion: non_null
 
+  # ── 邮件 SMTP（找回密码验证码）────────────────────────────
+  # host / username / password 属敏感或环境相关配置，放在 application-local.yml：
+  #   spring:
+  #     mail:
+  #       host: smtp.qq.com
+  #       username: your@qq.com
+  #       password: 授权码（不是登录密码）
+  # 下面这些与协议相关的参数是固定的，留在这里作为默认值。
+  mail:
+    port: ${MAIL_PORT:465}
+    protocol: smtp
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+            required: true
+
 # ── MyBatis ──────────────────────────────────────────────
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
@@ -84,6 +104,12 @@ app:
   # 真实支付需企业资质 + 已备案 HTTPS 域名，当前项目采用线下转账方案。
   payment:
     mock-enabled: ${APP_PAYMENT_MOCK_ENABLED:false}
+  # 邮件：找回密码的验证码通道
+  mail:
+    # 发件人地址，留空则使用 spring.mail.username
+    from: ${APP_MAIL_FROM:}
+    # 未配置 SMTP 时是否把验证码打到日志（仅本地开发用，生产必须 false）
+    log-fallback-enabled: ${APP_MAIL_LOG_FALLBACK:false}
 
 # ── 第三方 API（base-url 公开，密钥在 application-local.yml）─
 third-party:

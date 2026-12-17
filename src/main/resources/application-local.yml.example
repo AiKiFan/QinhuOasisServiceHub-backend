@@ -18,6 +18,14 @@ spring:
       password:           # 如有密码填写此处
       database: 4
 
+  # ── 邮件 SMTP（找回密码验证码）────────────────────────────
+  # password 填邮箱的「SMTP 授权码」，不是邮箱登录密码。
+  # 端口 / SSL / 编码等协议参数已在 application.yml 中作为默认值给出，无需重复。
+  mail:
+    host: smtp.qq.com            # 留空则不发信（需配合 app.mail.log-fallback-enabled）
+    username: your_email@qq.com
+    password: your_smtp_auth_code
+
 # ── Minio ────────────────────────────────────────────────
 minio:
   access-key: your_minio_access_key
@@ -33,6 +41,10 @@ jwt:
 app:
   admin:
     init-password: ""
+  # 邮件：找回密码的验证码通道
+  mail:
+    from: ""                    # 发件人地址，留空则用 spring.mail.username
+    log-fallback-enabled: false # 未配 SMTP 时是否把验证码打到日志（仅本地开发设 true）
 
 # ── 第三方 API 密钥 ───────────────────────────────────────
 third-party:
