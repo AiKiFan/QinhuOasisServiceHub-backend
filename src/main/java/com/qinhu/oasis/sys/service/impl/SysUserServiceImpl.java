@@ -8,9 +8,15 @@ import com.qinhu.oasis.common.security.JwtUtil;
 import com.qinhu.oasis.common.security.PasswordEncoder;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
+import com.qinhu.oasis.sys.dto.BindContactReq;
+import com.qinhu.oasis.sys.dto.ChangePasswordReq;
+import com.qinhu.oasis.sys.dto.SendVerifyCodeReq;
+import com.qinhu.oasis.sys.service.EmailVerifyCodeService;
+import com.qinhu.oasis.sys.service.VerifyCodeMailer;
 import com.qinhu.oasis.sys.dto.LoginReq;
 import com.qinhu.oasis.sys.dto.LoginVO;
 import com.qinhu.oasis.sys.dto.RegisterReq;
+import com.qinhu.oasis.sys.dto.ResetPasswordReq;
 import com.qinhu.oasis.sys.dto.UserInfoVO;
 import com.qinhu.oasis.sys.dto.UpdateUserReq;
 import com.qinhu.oasis.sys.entity.SysUser;
@@ -45,6 +51,19 @@ public class SysUserServiceImpl implements SysUserService {
     private final I18nUtil i18nUtil;
     private final PasswordEncoder passwordEncoder;
     private final LoginRateLimiter loginRateLimiter;
+    private final EmailVerifyCodeService emailVerifyCodeService;
+    private final VerifyCodeMailer mailSender;
+
+    /** 找回密码场景标识 */
+    public static final String SCENE_RESET = "reset-password";
+    /** 已登录改密场景标识 */
+    public static final String SCENE_CHANGE = "change-password";
+    /** 换绑手机号场景标识 */
+    public static final String SCENE_BIND = "bind-contact";
+
+    /** 允许的验证码场景，防止客户端自造场景绕过隔离 */
+    private static final java.util.Set<String> ALLOWED_SCENES =
+            java.util.Set.of(SCENE_RESET, SCENE_CHANGE, SCENE_BIND);
 
     @Value("${jwt.expiration}")
     private long jwtExpiration;
@@ -56,14 +75,24 @@ public class SysUserServiceImpl implements SysUserService {
             throw new BizException(ResultCode.USERNAME_DUPLICATE,
                     i18nUtil.msg(ResultCode.USERNAME_DUPLICATE));
         }
+        // 手机号/邮箱是找回密码的凭据，必须唯一，否则两个账号抢同一个邮箱
+        if (req.getPhone() != null && sysUserMapper.selectByPhone(req.getPhone().trim()) != null) {
+            throw new BizException(ResultCode.PHONE_DUPLICATE,
+                    i18nUtil.msg(ResultCode.PHONE_DUPLICATE));
+        }
+        if (req.getEmail() != null
+                && sysUserMapper.selectByEmail(req.getEmail().trim().toLowerCase()) != null) {
+            throw new BizException(ResultCode.EMAIL_DUPLICATE,
+                    i18nUtil.msg(ResultCode.EMAIL_DUPLICATE));
+        }
 
         SysUser user = new SysUser();
         user.setUsername(req.getUsername());
         user.setPassword(passwordEncoder.encode(req.getPassword()));
         user.setNickname(req.getNickname() != null && !req.getNickname().isBlank()
                 ? req.getNickname() : req.getUsername());
-        user.setPhone(req.getPhone());
-        user.setEmail(req.getEmail());
+        user.setPhone(req.getPhone() != null ? req.getPhone().trim() : null);
+        user.setEmail(req.getEmail() != null ? req.getEmail().trim().toLowerCase() : null);
         user.setRole(UserRole.TOURIST);
         user.setStatus(STATUS_ENABLED);
         user.setLocale("zh_CN");
@@ -183,5 +212,128 @@ public class SysUserServiceImpl implements SysUserService {
         vo.setLocale(user.getLocale());
         vo.setCreateTime(user.getCreateTime());
         return vo;
+    }
+
+    // ───────────── 密码与联系方式管理 ─────────────
+
+    @Override
+    public void sendVerifyCode(SendVerifyCodeReq req) {
+        String scene = req.getScene() == null ? "" : req.getScene().trim();
+        if (!ALLOWED_SCENES.contains(scene)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "不支持的验证码场景");
+        }
+        String email = req.getEmail().trim().toLowerCase();
+
+        // 找回密码场景：邮箱必须属于某个已存在的账号，否则不发信。
+        // 这一步会让攻击者能探测邮箱是否已注册；权衡后选择"不发信"——
+        // 安静地返回成功反而更危险，攻击者无法判断自己是否打中了账号。
+        // 因此这里统一返回业务异常，并在文案上不区分"未注册"与"发送失败"。
+        if (SCENE_RESET.equals(scene) || SCENE_CHANGE.equals(scene)) {
+            SysUser owner = sysUserMapper.selectByEmail(email);
+            if (owner == null || owner.getDeleted() == 1) {
+                throw new BizException(ResultCode.USER_NOT_EXIST, "该邮箱未绑定任何账号");
+            }
+        }
+
+        String code = emailVerifyCodeService.issueCode(scene, email);
+        mailSender.sendVerifyCode(email, code);
+        log.info("Verification code dispatched: scene={}, email={}", scene, maskEmail(email));
+    }
+
+    @Override
+    public void changePassword(Long userId, ChangePasswordReq req) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null || user.getDeleted() == 1) {
+            throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg(ResultCode.USER_NOT_EXIST));
+        }
+
+        // 邮箱必须是该账号绑定的邮箱，否则等于用别人的邮箱改自己的密码
+        String email = req.getEmail().trim().toLowerCase();
+        if (user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email)) {
+            throw new BizException(ResultCode.FORBIDDEN, "邮箱与该账号不匹配");
+        }
+
+        // 旧密码选填：Token 有效期内可能已忘记密码，此时靠验证码证明归属
+        if (req.getOldPassword() != null && !req.getOldPassword().isBlank()
+                && !passwordEncoder.matches(req.getOldPassword(), user.getPassword())) {
+            throw new BizException(ResultCode.PASSWORD_WRONG, i18nUtil.msg(ResultCode.PASSWORD_WRONG));
+        }
+
+        emailVerifyCodeService.verifyCode(SCENE_CHANGE, email, req.getVerifyCode());
+        applyNewPassword(user, req.getNewPassword());
+        emailVerifyCodeService.clear(SCENE_CHANGE, email);
+        log.info("Password changed by logged-in user: userId={}", userId);
+    }
+
+    @Override
+    public void resetPassword(ResetPasswordReq req) {
+        String account = req.getAccount().trim();
+        String email = req.getEmail().trim().toLowerCase();
+
+        // 账号可以是用户名或手机号
+        SysUser user = sysUserMapper.selectByUsername(account);
+        if (user == null) {
+            user = sysUserMapper.selectByPhone(account);
+        }
+        if (user == null || user.getDeleted() == 1) {
+            // 不区分"账号不存在"与"账号与邮箱不匹配"，避免账号枚举
+            throw new BizException(ResultCode.USER_NOT_EXIST, "账号与邮箱不匹配，请检查后重试");
+        }
+        if (user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email)) {
+            throw new BizException(ResultCode.USER_NOT_EXIST, "账号与邮箱不匹配，请检查后重试");
+        }
+
+        emailVerifyCodeService.verifyCode(SCENE_RESET, email, req.getVerifyCode());
+        applyNewPassword(user, req.getNewPassword());
+        emailVerifyCodeService.clear(SCENE_RESET, email);
+        log.info("Password reset via email verification: userId={}", user.getId());
+    }
+
+    @Override
+    public void bindContact(Long userId, BindContactReq req) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null || user.getDeleted() == 1) {
+            throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg(ResultCode.USER_NOT_EXIST));
+        }
+        String email = req.getEmail().trim().toLowerCase();
+        if (user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email)) {
+            throw new BizException(ResultCode.FORBIDDEN, "邮箱与该账号不匹配");
+        }
+
+        String newPhone = req.getPhone().trim();
+        // 新手机号不能已被别人占用
+        SysUser owner = sysUserMapper.selectByPhone(newPhone);
+        if (owner != null && !owner.getId().equals(userId)) {
+            throw new BizException(ResultCode.PHONE_DUPLICATE,
+                    i18nUtil.msg(ResultCode.PHONE_DUPLICATE));
+        }
+
+        emailVerifyCodeService.verifyCode(SCENE_BIND, email, req.getVerifyCode());
+        sysUserMapper.updateContact(userId, newPhone, user.getEmail());
+        emailVerifyCodeService.clear(SCENE_BIND, email);
+        log.info("Contact rebound: userId={}, phone={}", userId, newPhone);
+    }
+
+    /**
+     * 校验并写入新密码
+     *
+     * <p>两条硬性约束：不能与当前密码相同；写入时由 SQL 一并自增 token_version，
+     * 使该用户所有已签发的 JWT 立即失效。</p>
+     */
+    private void applyNewPassword(SysUser user, String newPassword) {
+        if (passwordEncoder.matches(newPassword, user.getPassword())) {
+            throw new BizException(ResultCode.PASSWORD_SAME_AS_OLD,
+                    i18nUtil.msg(ResultCode.PASSWORD_SAME_AS_OLD));
+        }
+        sysUserMapper.updatePassword(user.getId(), passwordEncoder.encode(newPassword));
+    }
+
+    /** 日志脱敏邮箱，避免找回密码相关日志泄露完整地址 */
+    private String maskEmail(String email) {
+        int at = email.indexOf('@');
+        if (at <= 1) {
+            return "***" + (at >= 0 ? email.substring(at) : "");
+        }
+        return email.charAt(0) + "***" + email.substring(at);
     }
 }

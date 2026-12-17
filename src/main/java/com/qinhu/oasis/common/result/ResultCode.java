@@ -26,6 +26,14 @@ public enum ResultCode {
  PASSWORD_WRONG(1004, "user.password.wrong"),
  TOKEN_INVALID(1005, "user.token.invalid"),
  TOKEN_EXPIRED(1006, "user.token.expired"),
+ PASSWORD_SAME_AS_OLD(1007, "user.password.same.as.old"),
+ PHONE_DUPLICATE(1008, "user.phone.duplicate"),
+ EMAIL_DUPLICATE(1009, "user.email.duplicate"),
+ EMAIL_NOT_BOUND(1010, "user.email.not.bound"),
+
+ // 验证码
+ VERIFY_CODE_INVALID(1101, "verify.code.invalid"),
+ VERIFY_CODE_TOO_FREQUENT(1102, "verify.code.too.frequent"),
 
  // 译员域
  INTERPRETER_NOT_APPROVED(2001, "interpreter.not.approved"),

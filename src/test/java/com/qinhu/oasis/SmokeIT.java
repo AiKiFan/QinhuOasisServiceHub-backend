@@ -52,6 +52,15 @@ class SmokeIT {
 
     /** 注册/登录共用的唯一用户名，避免多次运行冲突 */
     private static final String SMOKE_USER = "smoke_" + System.currentTimeMillis();
+    /** 一次运行内共用的时间戳基数，保证派生出的手机号/邮箱彼此一致且唯一 */
+    private static final long SMOKE_SEQ = System.currentTimeMillis() % 100000000;
+    /** 注册必填项：手机号（139 + 8 位，避免多次运行撞号） */
+    private static final String SMOKE_PHONE = "139" + String.format("%08d", SMOKE_SEQ);
+    /** 注册必填项：邮箱，同样派生以保证唯一 */
+    private static final String SMOKE_EMAIL = "smoke_" + SMOKE_SEQ + "@example.com";
+    /** 重复注册用例用的另一组手机号/邮箱，使被拒原因只可能是用户名重复 */
+    private static final String SMOKE_PHONE_ALT = "138" + String.format("%08d", SMOKE_SEQ);
+    private static final String SMOKE_EMAIL_ALT = "smoke_alt_" + SMOKE_SEQ + "@example.com";
 
     private static String token;
 
@@ -85,8 +94,9 @@ class SmokeIT {
         mockMvc.perform(post("/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"username":"%s","password":"Smoke@12345","nickname":"冒烟用户"}
-                                """.formatted(SMOKE_USER)))
+                                {"username":"%s","password":"Smoke@12345","nickname":"冒烟用户",
+                                 "phone":"%s","email":"%s"}
+                                """.formatted(SMOKE_USER, SMOKE_PHONE, SMOKE_EMAIL)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(CODE_OK));
 
@@ -94,8 +104,11 @@ class SmokeIT {
         MvcResult loginResult = mockMvc.perform(post("/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"username":"%s","password":"Smoke@12345"}
-                                """.formatted(SMOKE_USER)))
+                                {"username":"%s","password":"Smoke@12345",
+                                 "phone":"%s","email":"%s"}
+                                """.formatted(SMOKE_USER,
+                                 "138" + String.format("%08d", (System.currentTimeMillis() + 7) % 100000000),
+                                 "dup_" + System.currentTimeMillis() + "@example.com")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(CODE_OK))
                 .andReturn();
@@ -117,11 +130,13 @@ class SmokeIT {
         MvcResult result = mockMvc.perform(post("/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"username":"%s","password":"Smoke@12345"}
-                                """.formatted(SMOKE_USER)))
+                                {"username":"%s","password":"Smoke@12345",
+                                 "phone":"%s","email":"%s"}
+                                """.formatted(SMOKE_USER, SMOKE_PHONE_ALT, SMOKE_EMAIL_ALT)))
                 .andExpect(status().isOk())
                 .andReturn();
 
+        // 手机号与邮箱用的是另一组合法值，确保被拒原因是"用户名重复"而非别的约束
         assertThat(body(result).get("code").asInt()).isNotEqualTo(CODE_OK);
     }
 
