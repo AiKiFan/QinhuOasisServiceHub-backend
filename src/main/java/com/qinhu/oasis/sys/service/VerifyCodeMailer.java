@@ -28,6 +28,14 @@ import org.springframework.stereotype.Component;
 public class VerifyCodeMailer {
 
     private final String fromAddress;
+    /**
+     * SMTP 登录账号，作为发件人地址的兜底。
+     *
+     * <p>不填 {@code app.mail.from} 时必须回退到这里，而不能任由 JavaMail 使用
+     * 系统默认地址：QQ / 163 等邮箱要求发件人与授权账号一致，
+     * 否则报 {@code 501 Mail from address must be same as authorization user}。</p>
+     */
+    private final String smtpUsername;
     private final boolean logFallbackEnabled;
     /**
      * SMTP 主机。
@@ -45,10 +53,12 @@ public class VerifyCodeMailer {
             @Value("${app.mail.from:}") String fromAddress,
             @Value("${app.mail.log-fallback-enabled:false}") boolean logFallbackEnabled,
             @Value("${spring.mail.host:}") String smtpHost,
+            @Value("${spring.mail.username:}") String smtpUsername,
             ObjectProvider<JavaMailSender> mailSenderProvider) {
         this.fromAddress = fromAddress;
         this.logFallbackEnabled = logFallbackEnabled;
         this.smtpHost = smtpHost;
+        this.smtpUsername = smtpUsername;
         this.mailSenderProvider = mailSenderProvider;
     }
 
@@ -80,8 +90,9 @@ public class VerifyCodeMailer {
         }
 
         SimpleMailMessage message = new SimpleMailMessage();
-        if (fromAddress != null && !fromAddress.isBlank()) {
-            message.setFrom(fromAddress);
+        String resolvedFrom = resolveFromAddress();
+        if (resolvedFrom != null) {
+            message.setFrom(resolvedFrom);
         }
         message.setTo(to);
         message.setSubject("【沁湖驿站】密码重置验证码");
@@ -91,5 +102,23 @@ public class VerifyCodeMailer {
                 + "如非本人操作，请忽略本邮件。");
         sender.send(message);
         log.info("Verification code email sent to {}", to);
+    }
+
+    /**
+     * 解析发件人地址。
+     *
+     * <p>优先用 {@code app.mail.from}；未配置时回退到 SMTP 登录账号，
+     * 与 {@code application.yml} 中的注释保持一致。两者都为空则返回 {@code null}，
+     * 此时不设置发件人——但这是需要警惕的状态：多数邮箱服务会拒绝
+     * 发件人与授权账号不一致的邮件。</p>
+     */
+    private String resolveFromAddress() {
+        if (fromAddress != null && !fromAddress.isBlank()) {
+            return fromAddress.trim();
+        }
+        if (smtpUsername != null && !smtpUsername.isBlank()) {
+            return smtpUsername.trim();
+        }
+        return null;
     }
 }
