@@ -160,9 +160,8 @@ class PasswordManagementTest {
     @DisplayName("已登录改密")
     class ChangePassword {
 
-        private ChangePasswordReq req(String oldPwd) {
+        private ChangePasswordReq req() {
             ChangePasswordReq r = new ChangePasswordReq();
-            r.setOldPassword(oldPwd);
             r.setNewPassword("NewPass123");
             r.setEmail(EMAIL);
             r.setVerifyCode("123456");
@@ -173,7 +172,7 @@ class PasswordManagementTest {
         @DisplayName("邮箱不属于该账号时拒绝（不能用别人邮箱改自己密码）")
         void rejectsMismatchedEmail() {
             when(sysUserMapper.selectById(USER_ID)).thenReturn(user());
-            ChangePasswordReq r = req(null);
+            ChangePasswordReq r = req();
             r.setEmail("other@example.com");
 
             assertThatThrownBy(() -> userService.changePassword(USER_ID, r))
@@ -185,23 +184,11 @@ class PasswordManagementTest {
         }
 
         @Test
-        @DisplayName("填了旧密码但错误时拒绝")
-        void rejectsWrongOldPassword() {
-            when(sysUserMapper.selectById(USER_ID)).thenReturn(user());
-            when(passwordEncoder.matches("wrong", OLD_HASH)).thenReturn(false);
-
-            assertThatThrownBy(() -> userService.changePassword(USER_ID, req("wrong")))
-                    .isInstanceOf(BizException.class)
-                    .extracting(e -> ((BizException) e).getResultCode())
-                    .isEqualTo(ResultCode.PASSWORD_WRONG);
-        }
-
-        @Test
-        @DisplayName("不填旧密码时靠验证码通过（忘记密码场景）")
-        void allowsOmittingOldPassword() {
+        @DisplayName("只需验证码即可改密，不再要求当前密码")
+        void changeWithVerifyCodeOnly() {
             when(sysUserMapper.selectById(USER_ID)).thenReturn(user());
 
-            userService.changePassword(USER_ID, req(null));
+            userService.changePassword(USER_ID, req());
 
             verify(emailVerifyCodeService).verifyCode(SysUserServiceImpl.SCENE_CHANGE, EMAIL, "123456");
             verify(sysUserMapper).updatePassword(USER_ID, "$argon2id$new");
@@ -213,7 +200,7 @@ class PasswordManagementTest {
             when(sysUserMapper.selectById(USER_ID)).thenReturn(user());
             when(passwordEncoder.matches("NewPass123", OLD_HASH)).thenReturn(true);
 
-            assertThatThrownBy(() -> userService.changePassword(USER_ID, req(null)))
+            assertThatThrownBy(() -> userService.changePassword(USER_ID, req()))
                     .isInstanceOf(BizException.class)
                     .extracting(e -> ((BizException) e).getResultCode())
                     .isEqualTo(ResultCode.PASSWORD_SAME_AS_OLD);
@@ -226,7 +213,7 @@ class PasswordManagementTest {
         void clearsCodeAfterSuccess() {
             when(sysUserMapper.selectById(USER_ID)).thenReturn(user());
 
-            userService.changePassword(USER_ID, req(null));
+            userService.changePassword(USER_ID, req());
 
             verify(emailVerifyCodeService).clear(SysUserServiceImpl.SCENE_CHANGE, EMAIL);
         }

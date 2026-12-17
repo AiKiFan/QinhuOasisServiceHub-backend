@@ -20,8 +20,9 @@ public class RegisterReq {
     @Pattern(regexp = "^[a-zA-Z0-9_]+$", message = "用户名只能包含字母、数字和下划线")
     private String username;
 
-    @NotBlank(message = "密码不能为空")
-    @Size(min = 6, max = 50, message = "密码长度须在 6-50 个字符之间")
+    @NotBlank(message = "{validation.password.notBlank}")
+    @Size(min = 8, max = 50, message = "{validation.password.size}")
+    @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d).+$", message = "{validation.password.complexity}")
     private String password;
 
     /** 昵称（可选，不填默认与用户名相同） */

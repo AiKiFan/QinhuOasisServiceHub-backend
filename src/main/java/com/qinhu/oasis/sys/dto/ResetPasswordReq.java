@@ -2,6 +2,7 @@ package com.qinhu.oasis.sys.dto;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -30,5 +31,6 @@ public class ResetPasswordReq {
 
     @NotBlank(message = "{validation.newPassword.notBlank}")
     @Size(min = 8, max = 50, message = "{validation.newPassword.size}")
+    @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d).+$", message = "{validation.newPassword.complexity}")
     private String newPassword;
 }

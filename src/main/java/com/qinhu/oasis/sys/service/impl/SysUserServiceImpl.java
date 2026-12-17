@@ -253,12 +253,8 @@ public class SysUserServiceImpl implements SysUserService {
             throw new BizException(ResultCode.FORBIDDEN, "邮箱与该账号不匹配");
         }
 
-        // 旧密码选填：Token 有效期内可能已忘记密码，此时靠验证码证明归属
-        if (req.getOldPassword() != null && !req.getOldPassword().isBlank()
-                && !passwordEncoder.matches(req.getOldPassword(), user.getPassword())) {
-            throw new BizException(ResultCode.PASSWORD_WRONG, i18nUtil.msg(ResultCode.PASSWORD_WRONG));
-        }
-
+        // 账号归属由验证码证明：忘记密码旁路本就只需账号 + 邮箱 + 验证码，
+        // 额外要求旧密码挡不住任何攻击，只会给用户添堵
         emailVerifyCodeService.verifyCode(SCENE_CHANGE, email, req.getVerifyCode());
         applyNewPassword(user, req.getNewPassword());
         emailVerifyCodeService.clear(SCENE_CHANGE, email);
