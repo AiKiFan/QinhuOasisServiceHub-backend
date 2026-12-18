@@ -1,6 +1,7 @@
 package com.qinhu.oasis.sys.service;
 
 import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -45,13 +46,17 @@ class LoginRateLimiterTest {
     private StringRedisTemplate stringRedisTemplate;
     @Mock
     private ValueOperations<String, String> valueOperations;
+    @Mock
+    private I18nUtil i18nUtil;
 
     private LoginRateLimiter rateLimiter;
 
     @BeforeEach
     void setUp() {
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        rateLimiter = new LoginRateLimiter(stringRedisTemplate);
+        when(i18nUtil.msg(anyString(), any())).thenAnswer(inv ->
+                "Too many login attempts, please try again in " + inv.getArgument(1) + " minutes");
+        rateLimiter = new LoginRateLimiter(stringRedisTemplate, i18nUtil);
     }
 
     @Nested
@@ -74,7 +79,8 @@ class LoginRateLimiterTest {
 
             assertThatThrownBy(() -> rateLimiter.checkAllowed(USERNAME, CLIENT_IP))
                     .isInstanceOf(BizException.class)
-                    .hasMessageContaining("尝试过于频繁");
+                    .hasMessage("Too many login attempts, please try again in 15 minutes");
+            verify(i18nUtil).msg("login.too.frequent", 15L);
         }
 
         @Test

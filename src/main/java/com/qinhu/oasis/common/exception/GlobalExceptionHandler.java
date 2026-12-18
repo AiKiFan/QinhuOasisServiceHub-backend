@@ -97,9 +97,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.OK)
     public Result<Void> handleException(Exception e) {
+        // 完整堆栈只保留在服务端日志，避免把 SQL / SMTP 等内部实现细节返回给客户端
         log.error("Unexpected exception", e);
         markRequestFailed();
-        return Result.fail(ResultCode.SERVER_ERROR, e.getMessage());
+        return Result.fail(ResultCode.SERVER_ERROR, i18nUtil.msg(ResultCode.SERVER_ERROR));
     }
 
     /**

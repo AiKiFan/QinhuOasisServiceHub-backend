@@ -184,7 +184,7 @@ public class SysUserServiceImpl implements SysUserService {
 
         // 昵称必填校验
         if (req.getNickname() == null || req.getNickname().isBlank()) {
-            throw new BizException(ResultCode.PARAM_ERROR, "昵称不能为空");
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg("user.nickname.blank"));
         }
 
         // 更新字段（邮箱/头像为空时保留原值）
@@ -220,7 +220,7 @@ public class SysUserServiceImpl implements SysUserService {
     public void sendVerifyCode(SendVerifyCodeReq req) {
         String scene = req.getScene() == null ? "" : req.getScene().trim();
         if (!ALLOWED_SCENES.contains(scene)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "不支持的验证码场景");
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg("verify.code.scene.unsupported"));
         }
         String email = req.getEmail().trim().toLowerCase();
 
@@ -231,7 +231,7 @@ public class SysUserServiceImpl implements SysUserService {
         if (SCENE_RESET.equals(scene) || SCENE_CHANGE.equals(scene)) {
             SysUser owner = sysUserMapper.selectByEmail(email);
             if (owner == null || owner.getDeleted() == 1) {
-                throw new BizException(ResultCode.USER_NOT_EXIST, "该邮箱未绑定任何账号");
+                throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg("user.email.not.registered"));
             }
         }
 
@@ -250,7 +250,7 @@ public class SysUserServiceImpl implements SysUserService {
         // 邮箱必须是该账号绑定的邮箱，否则等于用别人的邮箱改自己的密码
         String email = req.getEmail().trim().toLowerCase();
         if (user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email)) {
-            throw new BizException(ResultCode.FORBIDDEN, "邮箱与该账号不匹配");
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg("user.email.mismatch"));
         }
 
         // 账号归属由验证码证明：忘记密码旁路本就只需账号 + 邮箱 + 验证码，
@@ -273,10 +273,10 @@ public class SysUserServiceImpl implements SysUserService {
         }
         if (user == null || user.getDeleted() == 1) {
             // 不区分"账号不存在"与"账号与邮箱不匹配"，避免账号枚举
-            throw new BizException(ResultCode.USER_NOT_EXIST, "账号与邮箱不匹配，请检查后重试");
+            throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg("user.email.mismatch"));
         }
         if (user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email)) {
-            throw new BizException(ResultCode.USER_NOT_EXIST, "账号与邮箱不匹配，请检查后重试");
+            throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg("user.email.mismatch"));
         }
 
         emailVerifyCodeService.verifyCode(SCENE_RESET, email, req.getVerifyCode());
@@ -293,7 +293,7 @@ public class SysUserServiceImpl implements SysUserService {
         }
         String email = req.getEmail().trim().toLowerCase();
         if (user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email)) {
-            throw new BizException(ResultCode.FORBIDDEN, "邮箱与该账号不匹配");
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg("user.email.mismatch"));
         }
 
         String newPhone = req.getPhone().trim();

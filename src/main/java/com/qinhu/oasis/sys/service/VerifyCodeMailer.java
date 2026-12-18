@@ -1,8 +1,12 @@
 package com.qinhu.oasis.sys.service;
 
+import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.result.ResultCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
@@ -48,18 +52,21 @@ public class VerifyCodeMailer {
     private final String smtpHost;
     /** JavaMailSender 只在配置了 spring.mail.host 时才有意义 */
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
+    private final I18nUtil i18nUtil;
 
     public VerifyCodeMailer(
             @Value("${app.mail.from:}") String fromAddress,
             @Value("${app.mail.log-fallback-enabled:false}") boolean logFallbackEnabled,
             @Value("${spring.mail.host:}") String smtpHost,
             @Value("${spring.mail.username:}") String smtpUsername,
-            ObjectProvider<JavaMailSender> mailSenderProvider) {
+            ObjectProvider<JavaMailSender> mailSenderProvider,
+            I18nUtil i18nUtil) {
         this.fromAddress = fromAddress;
         this.logFallbackEnabled = logFallbackEnabled;
         this.smtpHost = smtpHost;
         this.smtpUsername = smtpUsername;
         this.mailSenderProvider = mailSenderProvider;
+        this.i18nUtil = i18nUtil;
     }
 
     /**
@@ -77,13 +84,11 @@ public class VerifyCodeMailer {
             if (!logFallbackEnabled) {
                 log.error("No SMTP configured and log fallback disabled; cannot send verification code. "
                         + "Configure spring.mail.* or set app.mail.log-fallback-enabled=true for local dev.");
-                throw new com.qinhu.oasis.common.exception.BizException(
-                        com.qinhu.oasis.common.result.ResultCode.SERVER_ERROR,
-                        "邮件服务未配置，暂时无法发送验证码");
+                throw new BizException(ResultCode.SERVER_ERROR, i18nUtil.msg("verify.code.not.configured"));
             }
             // 本地开发降级：验证码只写日志，便于自查
             log.warn("=== MAIL FALLBACK (SMTP not configured) ===");
-            log.warn("To: {}", to);
+            log.warn("To: {}", maskEmail(to));
             log.warn("Verification code: {}", code);
             log.warn("==========================================");
             return;
@@ -95,13 +100,28 @@ public class VerifyCodeMailer {
             message.setFrom(resolvedFrom);
         }
         message.setTo(to);
-        message.setSubject("【沁湖驿站】密码重置验证码");
-        message.setText("您正在重置沁湖驿站账号密码。\n\n"
-                + "验证码：" + code + "\n\n"
-                + "验证码 5 分钟内有效，请勿泄露给他人。\n"
-                + "如非本人操作，请忽略本邮件。");
-        sender.send(message);
-        log.info("Verification code email sent to {}", to);
+        message.setSubject(i18nUtil.msg("verify.code.email.subject"));
+        message.setText(i18nUtil.msg("verify.code.email.body", code));
+        try {
+            sender.send(message);
+        } catch (MailException e) {
+            // 邮件服务商返回的 550 / 认证失败等原始异常仅写入服务端日志，避免泄露内部细节
+            log.error("Failed to send verification code email to {}", maskEmail(to), e);
+            throw new BizException(ResultCode.SERVER_ERROR, i18nUtil.msg("verify.code.send.failed"));
+        }
+        log.info("Verification code email sent to {}", maskEmail(to));
+    }
+
+    /** 日志脱敏邮箱，避免完整地址进入日志 */
+    private String maskEmail(String email) {
+        if (email == null) {
+            return null;
+        }
+        int at = email.indexOf('@');
+        if (at <= 1) {
+            return "***";
+        }
+        return email.charAt(0) + "***" + email.substring(at);
     }
 
     /**
