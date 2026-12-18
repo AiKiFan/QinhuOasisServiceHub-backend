@@ -70,13 +70,18 @@ services:
 
   # ── 对象存储 ─────────────────────────────────────────────
   minio:
-    image: minio/minio:latest
+    # MinIO 已从 Docker Hub 下架 minio/minio（拉取报 repository does not exist，
+    # 官方镜像现需登录 quay.io 才能获取）。这里用 Chainguard 维护的发行版，
+    # 二进制仍是 MinIO 官方版本，公开可拉。
+    image: chainguard/minio:latest
     container_name: qinhu-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    # 该镜像以非 root（uid 65532）运行。灌入历史数据后需修正属主，
+    # 否则进程读不到卷内文件，见 README 的 MinIO 数据迁移步骤。
     ports:
       # 9000 暴露公网：浏览器直连 MinIO 取图，是图片方案的必需项
       - "9000:9000"
