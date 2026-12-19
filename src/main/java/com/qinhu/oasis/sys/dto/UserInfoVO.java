@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 @Data
 public class UserInfoVO {
 
-    private Long id;
+    private Long userId;
     private String username;
     private String nickname;
     private String phone;

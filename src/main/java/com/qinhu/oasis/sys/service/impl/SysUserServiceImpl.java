@@ -161,7 +161,7 @@ public class SysUserServiceImpl implements SysUserService {
         }
 
         UserInfoVO vo = new UserInfoVO();
-        vo.setId(user.getId());
+        vo.setUserId(user.getId());
         vo.setUsername(user.getUsername());
         vo.setNickname(user.getNickname());
         vo.setPhone(user.getPhone());
@@ -209,7 +209,7 @@ public class SysUserServiceImpl implements SysUserService {
 
         // 返回更新后的用户信息
         UserInfoVO vo = new UserInfoVO();
-        vo.setId(user.getId());
+        vo.setUserId(user.getId());
         vo.setUsername(user.getUsername());
         vo.setNickname(user.getNickname());
         vo.setPhone(user.getPhone());

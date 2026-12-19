@@ -283,7 +283,7 @@ class SysUserServiceImplTest {
 
             UserInfoVO vo = sysUserService.getUserInfo(USER_ID);
 
-            assertThat(vo.getId()).isEqualTo(USER_ID);
+            assertThat(vo.getUserId()).isEqualTo(USER_ID);
             assertThat(vo.getUsername()).isEqualTo("alice");
             assertThat(vo.getRole()).isEqualTo(UserRole.TOURIST);
         }

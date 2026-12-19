@@ -96,6 +96,20 @@ class InterpreterContactVisibilityTest {
         return vo;
     }
 
+    @Test
+    @DisplayName("订单详情透传订单总额")
+    void detailExposesTotalAmount() {
+        InterpreterOrderVO source = baseVo();
+        source.setTotalAmount(new BigDecimal("660.00"));
+        when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.PENDING));
+        when(orderMapper.selectByInterpreterId(anyLong(), anyInt(), anyInt()))
+                .thenReturn(List.of(source));
+
+        InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, INTERPRETER_ID);
+
+        assertThat(vo.getTotalAmount()).isEqualByComparingTo("660.00");
+    }
+
     private InterpreterProfile profileWithContact() {
         InterpreterProfile profile = new InterpreterProfile();
         profile.setId(15L);
