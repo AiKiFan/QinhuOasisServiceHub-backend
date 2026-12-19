@@ -1,12 +1,19 @@
 package com.qinhu.oasis.sys.service;
 
 import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.i18n.LocaleContextHolder;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.support.ResourceBundleMessageSource;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+
+import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -40,6 +47,18 @@ class VerifyCodeMailerTest {
     private static final String HOST = "smtp.example.com";
     private static final String USER = "sender@example.com";
 
+    @AfterEach
+    void tearDown() {
+        LocaleContextHolder.clear();
+    }
+
+    private I18nUtil realI18n() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("i18n/messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return new I18nUtil(messageSource);
+    }
+
     @SuppressWarnings("unchecked")
     private ObjectProvider<JavaMailSender> providerOf(JavaMailSender sender) {
         ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
@@ -59,7 +78,7 @@ class VerifyCodeMailerTest {
     void sendsWhenSmtpConfigured() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                "noreply@example.com", false, HOST, USER, providerOf(sender));
+                "noreply@example.com", false, HOST, USER, providerOf(sender), realI18n());
 
         mailer.sendVerifyCode(TO, CODE);
 
@@ -71,7 +90,7 @@ class VerifyCodeMailerTest {
     void logFallbackWhenNoSmtp() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                "", true, "", "", providerOf(sender));
+                "", true, "", "", providerOf(sender), realI18n());
 
         assertThatCode(() -> mailer.sendVerifyCode(TO, CODE)).doesNotThrowAnyException();
         verify(sender, never()).send(any(SimpleMailMessage.class));
@@ -82,7 +101,7 @@ class VerifyCodeMailerTest {
     void throwsWhenNoSmtpAndNoFallback() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                "", false, "", "", providerOf(sender));
+                "", false, "", "", providerOf(sender), realI18n());
 
         assertThatThrownBy(() -> mailer.sendVerifyCode(TO, CODE))
                 .isInstanceOf(BizException.class);
@@ -94,7 +113,7 @@ class VerifyCodeMailerTest {
     void blankHostTreatedAsUnconfiguredEvenIfBeanExists() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                "", true, "   ", USER, providerOf(sender));
+                "", true, "   ", USER, providerOf(sender), realI18n());
 
         mailer.sendVerifyCode(TO, CODE);
 
@@ -107,7 +126,7 @@ class VerifyCodeMailerTest {
     void nullHostTreatedAsUnconfigured() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                null, true, null, null, providerOf(sender));
+                null, true, null, null, providerOf(sender), realI18n());
 
         assertThatCode(() -> mailer.sendVerifyCode(TO, CODE)).doesNotThrowAnyException();
         verify(sender, never()).send(any(SimpleMailMessage.class));
@@ -118,7 +137,7 @@ class VerifyCodeMailerTest {
     void usesConfiguredFromAddress() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                "noreply@example.com", false, HOST, USER, providerOf(sender));
+                "noreply@example.com", false, HOST, USER, providerOf(sender), realI18n());
 
         mailer.sendVerifyCode(TO, CODE);
 
@@ -130,7 +149,7 @@ class VerifyCodeMailerTest {
     void fallsBackToSmtpUsernameWhenFromBlank() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                "", false, HOST, USER, providerOf(sender));
+                "", false, HOST, USER, providerOf(sender), realI18n());
 
         mailer.sendVerifyCode(TO, CODE);
 
@@ -142,10 +161,42 @@ class VerifyCodeMailerTest {
     void whitespaceFromFallsBackToUsername() {
         JavaMailSender sender = mock(JavaMailSender.class);
         VerifyCodeMailer mailer = new VerifyCodeMailer(
-                "   ", false, HOST, USER, providerOf(sender));
+                "   ", false, HOST, USER, providerOf(sender), realI18n());
 
         mailer.sendVerifyCode(TO, CODE);
 
         assertThat(captureSent(sender).getFrom()).isEqualTo(USER);
+    }
+
+    @Test
+    @DisplayName("回归：SMTP 550 等投递异常不得把原始异常原文暴露给客户端")
+    void sanitizesSmtpSendFailure() {
+        LocaleContextHolder.set(Locale.US);
+        JavaMailSender sender = mock(JavaMailSender.class);
+        org.mockito.Mockito.doThrow(new MailSendException(
+                "Failed messages: org.eclipse.angus.mail.smtp.SMTPSendFailedException: 550 "
+                        + "The recipient may contain a non-existent account, please check the recipient address.\n"))
+                .when(sender).send(any(SimpleMailMessage.class));
+        VerifyCodeMailer mailer = new VerifyCodeMailer(
+                "noreply@example.com", false, HOST, USER, providerOf(sender), realI18n());
+
+        assertThatThrownBy(() -> mailer.sendVerifyCode(TO, CODE))
+                .isInstanceOf(BizException.class)
+                .hasMessageNotContaining("550")
+                .hasMessageNotContaining("SMTPSendFailedException")
+                .hasMessageNotContaining("recipient")
+                .hasMessage("Unable to send verification email right now, please try again later");
+    }
+
+    @Test
+    @DisplayName("英文环境下未配置 SMTP 时返回英文提示")
+    void unconfiguredMessageUsesCurrentLocale() {
+        LocaleContextHolder.set(Locale.US);
+        VerifyCodeMailer mailer = new VerifyCodeMailer(
+                "", false, "", "", providerOf(mock(JavaMailSender.class)), realI18n());
+
+        assertThatThrownBy(() -> mailer.sendVerifyCode(TO, CODE))
+                .isInstanceOf(BizException.class)
+                .hasMessage("Email service is not configured, please try again later");
     }
 }

@@ -2,25 +2,27 @@
 
 ## 一、服务构成
 
-一共 **5 个容器**，其中 2 个是自己构建的镜像，3 个用官方镜像：
+一共 **6 个容器**，其中 2 个是自己构建的镜像，4 个用官方镜像：
 
 | 容器 | 镜像来源 | 作用 | 对外端口 |
 |---|---|---|---|
+| `qinhu-gateway` | `nginx:1.27-alpine` | 外层网关：统一入口，反代 `/api` 与前端静态资源 | 3000（公网） |
+| `qinhu-frontend` | 本地构建 | 前端静态容器：仅托管 H5 产物 | 不暴露（仅内网） |
 | `qinhu-mysql` | `mysql:8.0` | 数据库 | 127.0.0.1:3306（仅本机，走 SSH 隧道） |
 | `qinhu-redis` | `redis:7-alpine` | 缓存、限流、幂等令牌 | 不暴露 |
-| `qinhu-minio` | `minio/minio` | 图片对象存储 | 9000（公网）、9001（仅本机） |
+| `qinhu-minio` | `chainguard/minio:latest` | 图片对象存储 | 9000（公网）、9001（仅本机） |
 | `qinhu-backend` | 本地构建 | Spring Boot 应用 | 不暴露 |
-| `qinhu-frontend` | 本地构建 | Nginx：托管 H5 + 反代 `/api` | 3000（公网） |
 
-**不需要单独的 Nginx 容器**：前端镜像本身就基于 Nginx，它同时承担静态托管与反向代理，
-省一个容器、少一层转发。
+**网关与前端静态资源分离**：`gateway` 使用挂载配置（`nginx/gateway.conf`）的官方 Nginx 镜像，
+负责统一入口、HTTPS 终止（预留）与反向代理；`frontend` 只负责构建并托管 H5 产物，
+两者可独立更新，前端重新构建时无需改动网关配置。
 
 请求流向：
 
 ```
-浏览器 ──3000──> frontend(Nginx) ──┬── 静态资源：直接返回 H5 产物
-                                   └── /api/*  ──> backend:8080 ──> mysql / redis / minio
-浏览器 ──9000──> minio                 （图片直连，不经后端）
+浏览器 ──3000──> gateway(Nginx) ──┬── /api/* ──> backend:8080 ──> mysql / redis / minio
+                                  └── 其余路径 ──> frontend:80（H5 静态产物）
+浏览器 ──9000──> minio                 （图片直连，不经网关与后端）
 ```
 
 图片之所以直连 MinIO：数据库只存相对路径 `/bucket/xxx.jpg`，由前端用
@@ -45,7 +47,8 @@
 | 3306（MySQL） | 已绑定 `127.0.0.1`，公网无法连接 | 走 SSH 隧道，见下 |
 | 9001（MinIO 控制台） | 同上，管理入口暴露公网风险高 | 走 SSH 隧道 |
 | 6379（Redis） | 容器内网访问，不映射到宿主机 | — |
-| 8080（后端） | 仅容器内网，由 Nginx 反代 | — |
+| 8080（后端） | 仅容器内网，由 gateway 反代 | — |
+| 80（前端静态容器） | 仅容器内网，由 gateway 反代 | — |
 
 ### Navicat 连接数据库
 
@@ -185,7 +188,7 @@ docker compose up -d --build
 ### 6. 验证
 
 ```bash
-docker compose ps                       # 5 个容器都应为 Up/healthy
+docker compose ps                       # 6 个容器都应为 Up/healthy
 curl -I http://101.43.18.64:3000/       # 应返回 200
 curl http://101.43.18.64:3000/api/scenic-spots   # 应返回 JSON
 curl -I http://101.43.18.64:9000/qosh-ugc-images/  # 403 属正常（目录不可列举）
@@ -195,15 +198,19 @@ curl -I http://101.43.18.64:9000/qosh-ugc-images/  # 403 属正常（目录不�
 
 ```bash
 # 查看日志
+docker compose logs -f gateway
 docker compose logs -f backend
 docker compose logs -f frontend
 
 # 重启某个服务
 docker compose restart backend
 
+# 仅修改网关配置后重载（无需重启容器）
+docker compose exec gateway nginx -s reload
+
 # 更新代码后重新部署
 git pull
-docker compose up -d --build backend frontend
+docker compose up -d --build backend frontend gateway
 
 # 停止（保留数据）
 docker compose down
@@ -229,8 +236,8 @@ MySQL 首次初始化需要时间，`backend` 已配置 `depends_on: service_hea
 若自行改动，注意停车计费依赖 `LocalDateTime.now()`，时区错了费用会算错。
 
 **前端请求 404**
-检查 `nginx.conf` 的 `proxy_pass http://backend:8080;` —— 服务名必须与
-compose 中的服务名一致，Docker 内部靠它解析。
+检查 `nginx/gateway.conf` 的 `proxy_pass http://backend:8080;` —— 服务名必须与
+compose 中的服务名一致，Docker 内部靠它解析。若静态页面 502，检查 `qinhu-frontend` 是否健康运行。
 
 **端口 3000 已被占用**
 若宿主机上已有其他服务占用，改 `.env` 的 `HTTP_PORT` 并同步放行新端口。
@@ -238,8 +245,9 @@ compose 中的服务名一致，Docker 内部靠它解析。
 ## 七、安全提醒
 
 - `.env` 与 `mysql-init/*.sql` 含真实密钥与密码哈希，**已在 .gitignore 中忽略，切勿提交**
-- Redis、后端均未暴露端口，只能经容器网络访问，这是刻意的
+- Redis、后端、前端静态容器均未暴露宿主机端口，只能经容器网络访问，这是刻意的
 - MySQL 与 MinIO 控制台只绑回环地址，需 SSH 隧道访问
 - 生产环境 `APP_CORS_ALLOWED_ORIGINS` 建议收敛为实际域名而非 `*`
-- **当前仅 HTTP**：密码与 Token 明文传输。若后续绑域名，建议在其上加一层 HTTPS
-  （宿主机 Nginx 或云负载均衡），否则登录凭证可被中间人截获
+- **当前仅 HTTP**：密码与 Token 明文传输。网关已独立为 `qinhu-gateway`，后续绑定域名时
+  只需在 `nginx/gateway.conf` 增加 443 SSL server 块并将证书挂载进 `gateway` 容器，
+  再在 compose 中映射 443 端口即可，无需改动前后端业务代码

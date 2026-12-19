@@ -75,6 +75,12 @@
         WHERE id = #{id}
     </update>
 
+    <update id="updateStatusByUserId">
+        UPDATE interpreter_profile
+        SET status = #{status}, update_time = NOW()
+        WHERE user_id = #{userId}
+    </update>
+
     <select id="selectByIds" resultType="com.qinhu.oasis.interpreter.entity.InterpreterProfile">
         SELECT * FROM interpreter_profile
         WHERE id IN

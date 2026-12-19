@@ -72,6 +72,14 @@ public interface InterpreterOrderMapper {
     long countByInterpreterId(@Param("interpreterId") Long interpreterId);
 
     /**
+     * 统计译员名下未完成的翻译订单数（待接单/已接单/进行中）
+     *
+     * @param interpreterId 译员用户 ID
+     * @return 未完成订单总数
+     */
+    long countActiveByInterpreterId(@Param("interpreterId") Long interpreterId);
+
+    /**
      * 更新订单状态
      *
      * @param id     订单 ID

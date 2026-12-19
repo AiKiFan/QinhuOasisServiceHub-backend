@@ -30,6 +30,9 @@ public enum ResultCode {
  PHONE_DUPLICATE(1008, "user.phone.duplicate"),
  EMAIL_DUPLICATE(1009, "user.email.duplicate"),
  EMAIL_NOT_BOUND(1010, "user.email.not.bound"),
+ USER_ADMIN_PROTECTED(1011, "user.admin.protected"),
+ USER_HAS_ACTIVE_ORDERS(1012, "user.has.active.orders"),
+ USER_ROLE_INVALID(1013, "user.role.invalid"),
 
  // 验证码
  VERIFY_CODE_INVALID(1101, "verify.code.invalid"),
@@ -63,6 +66,7 @@ public enum ResultCode {
  // 文件域
  FILE_UPLOAD_FAIL(6001, "file.upload.fail"),
  FILE_TYPE_NOT_ALLOWED(6002, "file.type.not.allowed"),
+ FILE_TOO_LARGE(6003, "file.too.large"),
 
  // 幂等与并发提交
  DUPLICATE_SUBMIT(8001, "common.duplicate.submit"),

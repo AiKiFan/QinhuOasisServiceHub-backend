@@ -1,5 +1,6 @@
 package com.qinhu.oasis.sys.service;
 
+import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.sys.dto.*;
 
 /**
@@ -80,4 +81,33 @@ public interface SysUserService {
      * @param req    新手机号与邮箱验证码
      */
     void bindContact(Long userId, BindContactReq req);
+
+    /**
+     * 管理端分页查询用户（支持关键词与角色筛选）
+     *
+     * @param keyword 关键词（用户名/昵称/手机号/邮箱），可为空
+     * @param role    角色筛选（0游客 1学生译员 2管理员），可为空
+     * @param page    页码（从 1 开始）
+     * @param size    每页条数
+     * @return 用户分页结果
+     */
+    PageResult<AdminUserVO> adminListUsers(String keyword, Integer role, int page, int size);
+
+    /**
+     * 管理端切换普通用户角色（仅支持游客 0 与译员 1 互切）
+     * <p>译员切回游客时暂停已通过档案；游客切回译员时恢复已暂停档案；旧 Token 立即失效。</p>
+     *
+     * @param targetUserId 目标用户 ID
+     * @param newRole      目标角色
+     * @param operatorId   操作管理员 ID
+     */
+    void adminUpdateRole(Long targetUserId, Integer newRole, Long operatorId);
+
+    /**
+     * 管理端软删除普通用户，并暂停其已通过档案
+     *
+     * @param targetUserId 目标用户 ID
+     * @param operatorId   操作管理员 ID
+     */
+    void adminDeleteUser(Long targetUserId, Long operatorId);
 }

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.util.stream.Collectors;
 
@@ -65,6 +66,20 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 处理上传文件超过 multipart 大小限制
+     *
+     * @param e 超限异常
+     * @return 失败响应
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public Result<Void> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+        log.warn("Upload rejected: file size exceeds multipart limit ({} bytes)", e.getMaxUploadSize());
+        markRequestFailed();
+        return Result.fail(ResultCode.FILE_TOO_LARGE, i18nUtil.msg(ResultCode.FILE_TOO_LARGE));
+    }
+
+    /**
      * 处理数据库唯一约束冲突
      *
      * <p>业务层已做前置校验，但并发下（含幂等令牌过期后重放）仍可能两个请求
@@ -97,9 +112,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.OK)
     public Result<Void> handleException(Exception e) {
+        // 完整堆栈只保留在服务端日志，避免把 SQL / SMTP 等内部实现细节返回给客户端
         log.error("Unexpected exception", e);
         markRequestFailed();
-        return Result.fail(ResultCode.SERVER_ERROR, e.getMessage());
+        return Result.fail(ResultCode.SERVER_ERROR, i18nUtil.msg(ResultCode.SERVER_ERROR));
     }
 
     /**

@@ -196,6 +196,67 @@ class InterpreterContactVisibilityTest {
 
             assertThat(vo.getInterpreterContactPhone()).isNull();
         }
+
+        @Test
+        @DisplayName("档案为历史占位号码时回退到用户真实手机号")
+        void placeholderContactFallsBackToUserPhone() {
+            InterpreterProfile placeholder = profileWithContact();
+            placeholder.setContactPhone("00000000000");
+            com.qinhu.oasis.sys.entity.SysUser user = new com.qinhu.oasis.sys.entity.SysUser();
+            user.setId(INTERPRETER_ID);
+            user.setPhone("13900000026");
+            when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.ACCEPTED));
+            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
+                    .thenReturn(List.of(baseVo()));
+            when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(placeholder);
+            when(sysUserMapper.selectById(INTERPRETER_ID)).thenReturn(user);
+
+            InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
+
+            assertThat(vo.getInterpreterContactPhone()).isEqualTo("13900000026");
+        }
+
+        @Test
+        @DisplayName("档案与用户均为占位号码时不下发假号码")
+        void placeholderWithoutRealPhoneReturnsNull() {
+            InterpreterProfile placeholder = profileWithContact();
+            placeholder.setContactPhone("00000000000");
+            com.qinhu.oasis.sys.entity.SysUser user = new com.qinhu.oasis.sys.entity.SysUser();
+            user.setId(INTERPRETER_ID);
+            user.setPhone("00000000000");
+            when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.ACCEPTED));
+            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
+                    .thenReturn(List.of(baseVo()));
+            when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(placeholder);
+            when(sysUserMapper.selectById(INTERPRETER_ID)).thenReturn(user);
+
+            InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
+
+            assertThat(vo.getInterpreterContactPhone()).isNull();
+        }
+
+        @Test
+        @DisplayName("已通过审核的译员可更新接单联系方式且不重置审核状态")
+        void approvedInterpreterCanUpdateContactInfo() {
+            InterpreterProfile approved = profileWithContact();
+            approved.setStatus(com.qinhu.oasis.common.constant.InterpreterStatus.APPROVED);
+            when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(approved);
+            when(profileMapper.selectById(approved.getId())).thenReturn(approved);
+
+            com.qinhu.oasis.interpreter.dto.ApplyInterpreterReq req =
+                    new com.qinhu.oasis.interpreter.dto.ApplyInterpreterReq();
+            req.setContactPhone("13712345678");
+            req.setContactWechat("wx_new_001");
+
+            var vo = interpreterService.updateMyApplication(req, INTERPRETER_ID);
+
+            assertThat(approved.getContactPhone()).isEqualTo("13712345678");
+            assertThat(approved.getContactWechat()).isEqualTo("wx_new_001");
+            assertThat(approved.getStatus())
+                    .isEqualTo(com.qinhu.oasis.common.constant.InterpreterStatus.APPROVED);
+            assertThat(vo.getContactPhone()).isEqualTo("13712345678");
+            verify(profileMapper).updateById(approved);
+        }
     }
 
     @Nested

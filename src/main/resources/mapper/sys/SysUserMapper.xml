@@ -71,13 +71,15 @@
         WHERE id = #{id}
     </update>
 
-    <!-- 改角色同时自增令牌版本，使旧 JWT 立即失效（降权/提权即时生效） -->
+    <!-- 改角色同时自增令牌版本，使旧 JWT 立即失效（降权/提权即时生效）；禁止操作管理员或已删除账号 -->
     <update id="updateRole">
         UPDATE sys_user
         SET role          = #{role},
             token_version = token_version + 1,
             update_time   = NOW()
         WHERE id = #{id}
+          AND deleted = 0
+          AND role != 2
     </update>
 
     <update id="updateById">
@@ -123,6 +125,50 @@
             token_version = token_version + 1,
             update_time   = NOW()
         WHERE id = #{id}
+    </update>
+
+    <sql id="AdminKeywordConditions">
+        <where>
+            u.deleted = 0
+            <if test="role != null">
+                AND u.role = #{role}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (u.username LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.nickname LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.phone LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.email LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+        </where>
+    </sql>
+
+    <select id="selectAdminPage" resultType="com.qinhu.oasis.sys.dto.AdminUserVO">
+        SELECT u.id, u.username, u.nickname, u.phone, u.email, u.avatar,
+               u.role, u.status, p.status AS profileStatus,
+               u.last_login_time AS lastLoginTime,
+               u.create_time AS createTime
+        FROM sys_user u
+        LEFT JOIN interpreter_profile p ON p.user_id = u.id
+        <include refid="AdminKeywordConditions"/>
+        ORDER BY u.create_time DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countAdminPage" resultType="long">
+        SELECT COUNT(*)
+        FROM sys_user u
+        <include refid="AdminKeywordConditions"/>
+    </select>
+
+    <update id="softDeleteById">
+        UPDATE sys_user
+        SET deleted       = 1,
+            status        = 0,
+            token_version = token_version + 1,
+            update_time   = NOW()
+        WHERE id = #{id}
+          AND deleted = 0
+          AND role != 2
     </update>
 
 </mapper>

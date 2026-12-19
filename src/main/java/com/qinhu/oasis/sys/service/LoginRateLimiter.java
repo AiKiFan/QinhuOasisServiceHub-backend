@@ -1,6 +1,7 @@
 package com.qinhu.oasis.sys.service;
 
 import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +45,7 @@ public class LoginRateLimiter {
     private static final long LOCK_SECONDS = 900L;
 
     private final StringRedisTemplate stringRedisTemplate;
+    private final I18nUtil i18nUtil;
 
     /**
      * 检查当前请求是否被限流，命中则抛业务异常
@@ -57,7 +59,7 @@ public class LoginRateLimiter {
         if (userFailures >= MAX_FAILURES_PER_USER) {
             log.warn("Login blocked by user-level rate limit: username={}", username);
             throw new BizException(ResultCode.PARAM_ERROR,
-                    "登录尝试过于频繁，请 " + (LOCK_SECONDS / 60) + " 分钟后再试");
+                    i18nUtil.msg("login.too.frequent", LOCK_SECONDS / 60));
         }
 
         if (clientIp != null && !clientIp.isBlank()) {
