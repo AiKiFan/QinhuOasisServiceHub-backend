@@ -77,6 +77,14 @@
         WHERE interpreter_id = #{interpreterId} AND order_type = 1 AND deleted = 0
     </select>
 
+    <select id="countActiveByInterpreterId" resultType="long">
+        SELECT COUNT(*) FROM biz_order
+        WHERE interpreter_id = #{interpreterId}
+          AND order_type = 1
+          AND deleted = 0
+          AND status IN (0, 1, 2)
+    </select>
+
     <update id="updateStatus">
         UPDATE biz_order SET status = #{status} WHERE id = #{id}
     </update>

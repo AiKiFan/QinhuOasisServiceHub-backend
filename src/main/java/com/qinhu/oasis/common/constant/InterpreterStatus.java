@@ -16,4 +16,6 @@ public final class InterpreterStatus {
     public static final int APPROVED = 1;
     /** 已拒绝 */
     public static final int REJECTED = 2;
+    /** 暂停接单（管理员切换身份或删除用户时同步置为该状态） */
+    public static final int PAUSED = 3;
 }

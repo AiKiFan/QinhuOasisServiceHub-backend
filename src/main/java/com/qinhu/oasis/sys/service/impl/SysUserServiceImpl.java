@@ -1,13 +1,17 @@
 package com.qinhu.oasis.sys.service.impl;
 
 import com.qinhu.oasis.common.constant.UserRole;
+import com.qinhu.oasis.common.constant.InterpreterStatus;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.common.security.JwtUtil;
 import com.qinhu.oasis.common.security.PasswordEncoder;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
+import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
+import com.qinhu.oasis.sys.dto.AdminUserVO;
 import com.qinhu.oasis.sys.dto.BindContactReq;
 import com.qinhu.oasis.sys.dto.ChangePasswordReq;
 import com.qinhu.oasis.sys.dto.SendVerifyCodeReq;
@@ -27,8 +31,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 用户业务服务实现
@@ -48,6 +54,7 @@ public class SysUserServiceImpl implements SysUserService {
     private final SysUserMapper sysUserMapper;
     private final JwtUtil jwtUtil;
     private final InterpreterProfileMapper interpreterProfileMapper;
+    private final InterpreterOrderMapper interpreterOrderMapper;
     private final I18nUtil i18nUtil;
     private final PasswordEncoder passwordEncoder;
     private final LoginRateLimiter loginRateLimiter;
@@ -308,6 +315,93 @@ public class SysUserServiceImpl implements SysUserService {
         sysUserMapper.updateContact(userId, newPhone, user.getEmail());
         emailVerifyCodeService.clear(SCENE_BIND, email);
         log.info("Contact rebound: userId={}, phone={}", userId, newPhone);
+    }
+
+    // ───────────── 管理端用户管理 ─────────────
+
+    @Override
+    public PageResult<AdminUserVO> adminListUsers(String keyword, Integer role, int page, int size) {
+        String kw = (keyword != null && !keyword.isBlank()) ? keyword.trim() : null;
+        int safePage = Math.max(page, 1);
+        int safeSize = (size <= 0) ? 20 : Math.min(size, 100);
+        int offset = (safePage - 1) * safeSize;
+        List<AdminUserVO> list = sysUserMapper.selectAdminPage(kw, role, offset, safeSize);
+        long total = sysUserMapper.countAdminPage(kw, role);
+        return PageResult.of(total, list);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adminUpdateRole(Long targetUserId, Integer newRole, Long operatorId) {
+        if (targetUserId == null || targetUserId.equals(operatorId)) {
+            throw new BizException(ResultCode.USER_ADMIN_PROTECTED, i18nUtil.msg(ResultCode.USER_ADMIN_PROTECTED));
+        }
+        if (newRole == null || (newRole != UserRole.TOURIST && newRole != UserRole.STUDENT)) {
+            throw new BizException(ResultCode.USER_ROLE_INVALID, i18nUtil.msg(ResultCode.USER_ROLE_INVALID));
+        }
+        SysUser target = requireManageableUser(targetUserId);
+
+        Integer currentRole = target.getRole();
+        if (currentRole != null && currentRole == newRole) {
+            return;
+        }
+        if (newRole == UserRole.TOURIST
+                && currentRole != null && currentRole == UserRole.STUDENT
+                && interpreterOrderMapper.countActiveByInterpreterId(targetUserId) > 0) {
+            throw new BizException(ResultCode.USER_HAS_ACTIVE_ORDERS, i18nUtil.msg(ResultCode.USER_HAS_ACTIVE_ORDERS));
+        }
+
+        if (sysUserMapper.updateRole(targetUserId, newRole) == 0) {
+            throw new BizException(ResultCode.USER_ADMIN_PROTECTED, i18nUtil.msg(ResultCode.USER_ADMIN_PROTECTED));
+        }
+
+        InterpreterProfile profile = interpreterProfileMapper.selectByUserId(targetUserId);
+        if (profile != null) {
+            if (newRole == UserRole.STUDENT && profile.getStatus() != null
+                    && profile.getStatus() == InterpreterStatus.PAUSED) {
+                interpreterProfileMapper.updateStatusByUserId(targetUserId, InterpreterStatus.APPROVED);
+            } else if (newRole == UserRole.TOURIST && profile.getStatus() != null
+                    && profile.getStatus() == InterpreterStatus.APPROVED) {
+                interpreterProfileMapper.updateStatusByUserId(targetUserId, InterpreterStatus.PAUSED);
+            }
+        }
+        log.info("Admin updated user role: targetUserId={}, operatorId={}, {} -> {}",
+                targetUserId, operatorId, currentRole, newRole);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adminDeleteUser(Long targetUserId, Long operatorId) {
+        if (targetUserId == null || targetUserId.equals(operatorId)) {
+            throw new BizException(ResultCode.USER_ADMIN_PROTECTED, i18nUtil.msg(ResultCode.USER_ADMIN_PROTECTED));
+        }
+        SysUser target = requireManageableUser(targetUserId);
+        if (target.getRole() != null && target.getRole() == UserRole.STUDENT
+                && interpreterOrderMapper.countActiveByInterpreterId(targetUserId) > 0) {
+            throw new BizException(ResultCode.USER_HAS_ACTIVE_ORDERS, i18nUtil.msg(ResultCode.USER_HAS_ACTIVE_ORDERS));
+        }
+
+        if (sysUserMapper.softDeleteById(targetUserId) == 0) {
+            throw new BizException(ResultCode.USER_ADMIN_PROTECTED, i18nUtil.msg(ResultCode.USER_ADMIN_PROTECTED));
+        }
+        InterpreterProfile profile = interpreterProfileMapper.selectByUserId(targetUserId);
+        if (profile != null && profile.getStatus() != null
+                && profile.getStatus() == InterpreterStatus.APPROVED) {
+            interpreterProfileMapper.updateStatusByUserId(targetUserId, InterpreterStatus.PAUSED);
+        }
+        log.info("Admin soft-deleted user: targetUserId={}, operatorId={}, username={}",
+                targetUserId, operatorId, target.getUsername());
+    }
+
+    private SysUser requireManageableUser(Long targetUserId) {
+        SysUser target = sysUserMapper.selectById(targetUserId);
+        if (target == null || (target.getDeleted() != null && target.getDeleted() == 1)) {
+            throw new BizException(ResultCode.USER_NOT_EXIST, i18nUtil.msg(ResultCode.USER_NOT_EXIST));
+        }
+        if (target.getRole() != null && target.getRole() == UserRole.ADMIN) {
+            throw new BizException(ResultCode.USER_ADMIN_PROTECTED, i18nUtil.msg(ResultCode.USER_ADMIN_PROTECTED));
+        }
+        return target;
     }
 
     /**

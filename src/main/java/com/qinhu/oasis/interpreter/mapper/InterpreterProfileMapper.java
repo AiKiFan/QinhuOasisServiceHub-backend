@@ -87,6 +87,16 @@ public interface InterpreterProfileMapper {
                      @Param("rejectReason") String rejectReason);
 
     /**
+     * 按用户 ID 更新译员档案状态（身份切换/删除用户时暂停或恢复档案，保留拒绝原因字段不变）
+     *
+     * @param userId 用户 ID
+     * @param status 目标状态（参见 InterpreterStatus）
+     * @return 受影响行数
+     */
+    int updateStatusByUserId(@Param("userId") Long userId,
+                             @Param("status") Integer status);
+
+    /**
      * 根据ID列表查询译员档案（用于收藏功能）
      *
      * @param ids 档案ID列表

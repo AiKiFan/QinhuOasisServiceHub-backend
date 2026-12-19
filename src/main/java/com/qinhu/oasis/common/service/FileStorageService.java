@@ -6,6 +6,7 @@ import com.qinhu.oasis.common.result.ResultCode;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -39,6 +40,7 @@ public class FileStorageService {
     private final ImageCompressor imageCompressor;
     private final long maxImageBytes;
 
+    @Autowired
     public FileStorageService(
             MinioClient minioClient,
             I18nUtil i18nUtil,

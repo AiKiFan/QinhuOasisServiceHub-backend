@@ -1,5 +1,6 @@
 package com.qinhu.oasis.sys.mapper;
 
+import com.qinhu.oasis.sys.dto.AdminUserVO;
 import com.qinhu.oasis.sys.entity.SysUser;
 import org.apache.ibatis.annotations.Param;
 
@@ -117,4 +118,32 @@ public interface SysUserMapper {
     int updateContact(@Param("id") Long id,
                       @Param("phone") String phone,
                       @Param("email") String email);
+
+    /**
+     * 管理端分页查询未删除用户（联表带出译员档案状态）
+     *
+     * @param keyword 关键词（用户名/昵称/手机号/邮箱），可为 null
+     * @param role    角色筛选，可为 null
+     * @param offset  分页偏移量
+     * @param size    每页条数
+     * @return 用户列表
+     */
+    List<AdminUserVO> selectAdminPage(@Param("keyword") String keyword,
+                                      @Param("role") Integer role,
+                                      @Param("offset") int offset,
+                                      @Param("size") int size);
+
+    /**
+     * 统计管理端用户总数
+     */
+    long countAdminPage(@Param("keyword") String keyword,
+                        @Param("role") Integer role);
+
+    /**
+     * 软删除普通用户：置 deleted=1、status=0 并自增令牌版本（排除管理员与已删除账号）
+     *
+     * @param id 用户 ID
+     * @return 受影响行数（0 表示目标不存在、已删除或为管理员）
+     */
+    int softDeleteById(@Param("id") Long id);
 }
