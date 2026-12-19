@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.util.stream.Collectors;
 
@@ -62,6 +63,20 @@ public class GlobalExceptionHandler {
         // 字段错误消息已经是 i18n 翻译后的文本（Controller 在入参中注入 Locale 或 LocaleContext），直接返回
         markRequestFailed();
         return Result.fail(ResultCode.PARAM_ERROR, msg);
+    }
+
+    /**
+     * 处理上传文件超过 multipart 大小限制
+     *
+     * @param e 超限异常
+     * @return 失败响应
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public Result<Void> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+        log.warn("Upload rejected: file size exceeds multipart limit ({} bytes)", e.getMaxUploadSize());
+        markRequestFailed();
+        return Result.fail(ResultCode.FILE_TOO_LARGE, i18nUtil.msg(ResultCode.FILE_TOO_LARGE));
     }
 
     /**

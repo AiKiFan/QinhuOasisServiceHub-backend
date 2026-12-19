@@ -58,7 +58,7 @@ public class InterpreterProfileController {
         if (file.isEmpty()) {
             throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
         }
-        String url = fileStorageService.uploadImage(file, certsBucket);
+        String url = fileStorageService.uploadImage(file, certsBucket).url();
         return Result.ok(Map.of("url", url));
     }
 

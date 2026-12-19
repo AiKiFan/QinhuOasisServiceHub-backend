@@ -63,6 +63,7 @@ public enum ResultCode {
  // 文件域
  FILE_UPLOAD_FAIL(6001, "file.upload.fail"),
  FILE_TYPE_NOT_ALLOWED(6002, "file.type.not.allowed"),
+ FILE_TOO_LARGE(6003, "file.too.large"),
 
  // 幂等与并发提交
  DUPLICATE_SUBMIT(8001, "common.duplicate.submit"),

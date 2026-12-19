@@ -35,7 +35,7 @@ public class FileController {
 
     /**
      * 上传 UGC 图片（需登录）
-     * <p>支持 JPEG/PNG/WebP/GIF，单文件最大 10MB；返回 Minio 访问 URL</p>
+     * <p>支持 JPEG/PNG/WebP/GIF，单文件最大 5MB，超大图片自动压缩；返回 Minio 访问 URL</p>
      *
      * @param file 上传的图片文件
      * @return 文件访问 URL 及基本信息
@@ -49,7 +49,7 @@ public class FileController {
         if (file.isEmpty()) {
             throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
         }
-        String url = fileStorageService.uploadImage(file, ugcImagesBucket);
-        return Result.ok(new FileUploadVO(url, file.getOriginalFilename(), file.getSize()));
+        FileStorageService.StoredImage stored = fileStorageService.uploadImage(file, ugcImagesBucket);
+        return Result.ok(new FileUploadVO(stored.url(), file.getOriginalFilename(), stored.size()));
     }
 }

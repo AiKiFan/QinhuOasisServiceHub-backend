@@ -353,9 +353,17 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (req.getHourlyRate() != null) {
             profile.setHourlyRate(req.getHourlyRate());
         }
+        if (req.getContactPhone() != null && !req.getContactPhone().isBlank()) {
+            profile.setContactPhone(req.getContactPhone().trim());
+        }
+        if (req.getContactWechat() != null) {
+            profile.setContactWechat(req.getContactWechat().trim());
+        }
         profileMapper.updateById(profile);
         log.info("Admin updated interpreter profile: profileId={}, adminId={}", profileId, adminId);
-        return toVO(profile);
+        InterpreterVO vo = toVO(profile);
+        fillOwnContactInfo(vo, profile);
+        return vo;
     }
 
     @Override
@@ -433,7 +441,11 @@ public class InterpreterServiceImpl implements InterpreterService {
     @Override
     public InterpreterVO getMyProfile(Long userId) {
         InterpreterProfile profile = profileMapper.selectByUserId(userId);
-        return toVO(profile);
+        InterpreterVO vo = toVO(profile);
+        if (profile != null) {
+            fillOwnContactInfo(vo, profile);
+        }
+        return vo;
     }
 
     @Override
@@ -442,6 +454,19 @@ public class InterpreterServiceImpl implements InterpreterService {
         InterpreterProfile profile = profileMapper.selectByUserId(userId);
         if (profile == null) {
             throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
+        }
+        if (profile.getStatus() == InterpreterStatus.APPROVED) {
+            // 已入驻译员仅允许更新线下收款联系方式，不重置审核状态
+            if (req.getContactPhone() == null || req.getContactPhone().isBlank()) {
+                throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+            }
+            profile.setContactPhone(req.getContactPhone().trim());
+            profile.setContactWechat(req.getContactWechat() != null ? req.getContactWechat().trim() : null);
+            profileMapper.updateById(profile);
+            log.info("Interpreter contact updated: profileId={}, userId={}", profile.getId(), userId);
+            InterpreterVO vo = toVO(profile);
+            fillOwnContactInfo(vo, profile);
+            return vo;
         }
         if (profile.getStatus() != InterpreterStatus.PENDING && profile.getStatus() != InterpreterStatus.REJECTED) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
@@ -460,9 +485,15 @@ public class InterpreterServiceImpl implements InterpreterService {
         profile.setIntroductionEn(req.getIntroductionEn());
         profile.setServiceTypes(req.getServiceTypes());
         profile.setHourlyRate(req.getHourlyRate());
+        profile.setContactPhone(req.getContactPhone().trim());
+        profile.setContactWechat(req.getContactWechat() != null ? req.getContactWechat().trim() : null);
         profileMapper.updateById(profile);
         log.info("Interpreter application updated: profileId={}, userId={}", profile.getId(), userId);
-        return toVO(profileMapper.selectById(profile.getId()));
+        InterpreterVO vo = toVO(profileMapper.selectById(profile.getId()));
+        if (vo != null) {
+            fillOwnContactInfo(vo, profile);
+        }
+        return vo;
     }
 
     @Override
@@ -518,11 +549,43 @@ public class InterpreterServiceImpl implements InterpreterService {
             return;
         }
         InterpreterProfile profile = profileMapper.selectByUserId(order.getInterpreterId());
-        if (profile == null) {
-            return;
+        String phone = profile != null ? resolveUsablePhone(profile.getContactPhone(), order.getInterpreterId()) : null;
+        vo.setInterpreterContactPhone(phone);
+        if (profile != null && profile.getContactWechat() != null && !profile.getContactWechat().isBlank()) {
+            vo.setInterpreterContactWechat(profile.getContactWechat());
         }
-        vo.setInterpreterContactPhone(profile.getContactPhone());
-        vo.setInterpreterContactWechat(profile.getContactWechat());
+    }
+
+    private void fillOwnContactInfo(InterpreterVO vo, InterpreterProfile profile) {
+        vo.setContactPhone(resolveUsablePhone(profile.getContactPhone(), profile.getUserId()));
+        vo.setContactWechat(profile.getContactWechat());
+    }
+
+    /**
+     * 历史迁移脚本曾将旧档案电话回填为 00000000000，此时回退到 sys_user 注册手机号
+     */
+    private String resolveUsablePhone(String profilePhone, Long interpreterUserId) {
+        if (isUsablePhone(profilePhone)) {
+            return profilePhone;
+        }
+        var user = sysUserMapper.selectById(interpreterUserId);
+        if (user != null && isUsablePhone(user.getPhone())) {
+            return user.getPhone();
+        }
+        return null;
+    }
+
+    private boolean isUsablePhone(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return false;
+        }
+        String trimmed = phone.trim();
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (trimmed.charAt(i) != '0' && trimmed.charAt(i) != '+' && trimmed.charAt(i) != '-') {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

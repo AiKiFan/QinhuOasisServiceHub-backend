@@ -37,4 +37,8 @@ public class InterpreterVO {
     private Integer status;
     private String rejectReason;
     private LocalDateTime createTime;
+    /** 接单电话（仅本人档案或管理员视图填充，公开列表/详情不下发） */
+    private String contactPhone;
+    /** 接单微信号（仅本人档案或管理员视图填充） */
+    private String contactWechat;
 }
