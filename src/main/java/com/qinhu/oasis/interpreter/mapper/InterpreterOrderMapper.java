@@ -72,7 +72,7 @@ public interface InterpreterOrderMapper {
     long countByInterpreterId(@Param("interpreterId") Long interpreterId);
 
     /**
-     * 统计译员名下未完成的翻译订单数（待接单/已接单/进行中）
+     * 统计译员名下未完成的翻译订单数（待接单/待服务/服务中/取消待确认）
      *
      * @param interpreterId 译员用户 ID
      * @return 未完成订单总数
@@ -125,12 +125,30 @@ public interface InterpreterOrderMapper {
      * @param status         目标状态（OrderStatus.CANCELLED）
      * @param cancelledBy    取消方标识：user / interpreter
      * @param cancelReason   取消原因
+     * @param expectedStatus 取消时的原状态（0 或 1）
      * @return 受影响行数，0 表示订单状态已被并发请求改变
      */
     int cancelOrderConditionally(@Param("id") Long id,
                                  @Param("status") Integer status,
                                  @Param("cancelledBy") String cancelledBy,
-                                 @Param("cancelReason") String cancelReason);
+                                 @Param("cancelReason") String cancelReason,
+                                 @Param("expectedStatus") Integer expectedStatus);
+
+    int requestCancelConditionally(@Param("id") Long id,
+                                   @Param("expectedStatus") Integer expectedStatus,
+                                   @Param("requestedBy") String requestedBy,
+                                   @Param("reason") String reason);
+
+    int respondCancelRequestConditionally(@Param("id") Long id,
+                                          @Param("requestedBy") String requestedBy,
+                                          @Param("approve") boolean approve);
+
+    int withdrawCancelRequestConditionally(@Param("id") Long id,
+                                           @Param("requestedBy") String requestedBy);
+
+    int autoCancelStalePendingOrders(@Param("timeoutHours") int timeoutHours);
+    int autoStartDueOrders();
+    int autoCompleteExpiredOrders();
 
     /**
      * 条件完成：仅当订单仍处于已接单(1)或进行中(2)时才允许完成

@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
@@ -170,10 +171,16 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order.getStatus() != OrderStatus.PENDING) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 条件接单：数据库层再次约束 status 必须仍为 PENDING。
-        // 前置查询到这里之间有窗口，并发接单/取消时只有第一个请求能成功。
+        LocalDateTime now = LocalDateTime.now();
+        if (order.getStartTime() != null && order.getEndTime() != null
+                && !order.getEndTime().isAfter(now)) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        int targetStatus = order.getStartTime() != null && !order.getStartTime().isAfter(now)
+                ? OrderStatus.IN_PROGRESS : OrderStatus.WAITING_SERVICE;
+        // SQL 再核对服务时间、订单类型与状态，避免接单与定时任务竞态。
         int affected = orderMapper.acceptOrderConditionally(
-                orderId, userId, OrderStatus.ACCEPTED, OrderStatus.PENDING);
+                orderId, userId, targetStatus, OrderStatus.PENDING);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
@@ -192,22 +199,84 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (!isUser && !isInterpreter) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.ACCEPTED) {
+        int status = order.getStatus();
+        String requestedBy = isUser ? "user" : "interpreter";
+        boolean withinSixHours = order.getCreateTime() != null
+                && !order.getCreateTime().isBefore(LocalDateTime.now().minusHours(6));
+        int affected;
+        if (status == OrderStatus.PENDING || (status == OrderStatus.WAITING_SERVICE && withinSixHours)) {
+            affected = orderMapper.cancelOrderConditionally(
+                    orderId, OrderStatus.CANCELLED, requestedBy, reason, status);
+        } else if (status == OrderStatus.WAITING_SERVICE || status == OrderStatus.IN_PROGRESS
+                || status == OrderStatus.COMPLETED) {
+            affected = orderMapper.requestCancelConditionally(orderId, status, requestedBy, reason);
+        } else {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 记录取消方
-        String cancelledBy = isUser ? "user" : "interpreter";
-        order.setCancelledBy(cancelledBy);
-        order.setCancelReason(reason);
-        order.setStatus(OrderStatus.CANCELLED);
-        // 条件取消：SQL 中约束 status 仍处于可取消状态(0=待接单/1=已接单)。
-        // 若无条件写入 CANCELLED，译员接单与游客取消并发时，后写方会覆盖先写方。
-        int affected = orderMapper.cancelOrderConditionally(
-                orderId, OrderStatus.CANCELLED, cancelledBy, reason);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        log.info("Interpreter order cancelled: orderId={}, operatorId={}, cancelledBy={}, reason={}", orderId, userId, cancelledBy, reason);
+        log.info("Interpreter order cancellation action: orderId={}, operatorId={}, previousStatus={}",
+                orderId, userId, status);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void respondCancelRequest(Long orderId, Long userId, boolean approve) {
+        BizOrder order = pendingCancellation(orderId, userId);
+        String requestedBy = order.getCancelRequestBy();
+        boolean isApplicant = ("user".equals(requestedBy) && userId.equals(order.getUserId()))
+                || ("interpreter".equals(requestedBy) && userId.equals(order.getInterpreterId()));
+        if (isApplicant || (!"user".equals(requestedBy) && !"interpreter".equals(requestedBy))) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        if (orderMapper.respondCancelRequestConditionally(orderId, requestedBy, approve) == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void withdrawCancelRequest(Long orderId, Long userId) {
+        BizOrder order = pendingCancellation(orderId, userId);
+        String requestedBy = order.getCancelRequestBy();
+        boolean isApplicant = ("user".equals(requestedBy) && userId.equals(order.getUserId()))
+                || ("interpreter".equals(requestedBy) && userId.equals(order.getInterpreterId()));
+        if (!isApplicant) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        if (orderMapper.withdrawCancelRequestConditionally(orderId, requestedBy) == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+    }
+
+    private BizOrder pendingCancellation(Long orderId, Long userId) {
+        BizOrder order = orderMapper.selectById(orderId);
+        if (order == null || order.getOrderType() == null || order.getOrderType() != OrderType.INTERPRETER) {
+            throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
+        }
+        if (!userId.equals(order.getUserId()) && !userId.equals(order.getInterpreterId())) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        if (order.getStatus() != OrderStatus.CANCEL_PENDING) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        return order;
+    }
+
+    @Override
+    public int autoCancelStalePendingOrders(int timeoutHours) {
+        return orderMapper.autoCancelStalePendingOrders(timeoutHours);
+    }
+
+    @Override
+    public int autoStartOrders() {
+        return orderMapper.autoStartDueOrders();
+    }
+
+    @Override
+    public int autoCompleteOrders() {
+        return orderMapper.autoCompleteExpiredOrders();
     }
 
     @Override
@@ -241,15 +310,11 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (!userId.equals(order.getInterpreterId())) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.ACCEPTED) {
+        if (order.getStatus() != OrderStatus.PENDING) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        order.setCancelledBy("interpreter");
-        order.setCancelReason(reason);
-        order.setStatus(OrderStatus.CANCELLED);
-        // 条件拒绝：与 cancelOrder 共用同一条件更新，约束 status 仍为 0/1
         int affected = orderMapper.cancelOrderConditionally(
-                orderId, OrderStatus.CANCELLED, "interpreter", reason);
+                orderId, OrderStatus.CANCELLED, "interpreter", reason, OrderStatus.PENDING);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
@@ -263,13 +328,14 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order == null) {
             throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
         }
-        if (!userId.equals(order.getInterpreterId())) {
+        if (order.getOrderType() == null || order.getOrderType() != OrderType.INTERPRETER
+                || (!userId.equals(order.getUserId()) && !userId.equals(order.getInterpreterId()))) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
         if (order.getStatus() != OrderStatus.ACCEPTED && order.getStatus() != OrderStatus.IN_PROGRESS) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 条件完成：约束 status 仍处于 1/2，避免把已取消订单改成已完成
+        // 条件完成：约束 status 仍处于 1/2，避免把已取消/待协商订单改成已完成
         int affected = orderMapper.completeOrderConditionally(orderId, OrderStatus.COMPLETED);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));

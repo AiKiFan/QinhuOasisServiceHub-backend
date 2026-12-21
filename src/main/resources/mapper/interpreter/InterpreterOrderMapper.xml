@@ -18,7 +18,7 @@
     </insert>
 
     <select id="selectById" resultType="com.qinhu.oasis.tourism.entity.BizOrder">
-        SELECT * FROM biz_order WHERE id = #{id} AND deleted = 0
+        SELECT * FROM biz_order WHERE id = #{id} AND order_type = 1 AND deleted = 0
     </select>
 
     <!-- 游客侧：按 user_id 查，JOIN sys_user 获取双方昵称，JOIN interpreter_profile 获取 profile_id -->
@@ -34,7 +34,8 @@
                p.id AS profile_id,
                o.service_type, o.group_size,
                o.start_time, o.end_time, o.total_amount, o.paid_amount,
-               o.status, o.remark, o.phone AS order_phone, o.cancel_reason, o.cancelled_by, o.is_commented, o.create_time
+               o.status, o.prev_status, o.remark, o.phone AS order_phone, o.cancel_reason, o.cancelled_by,
+               o.cancel_request_by, o.cancel_request_reason, o.cancel_request_time, o.is_commented, o.create_time
         FROM biz_order o
         LEFT JOIN sys_user u ON o.user_id = u.id
         LEFT JOIN sys_user i ON o.interpreter_id = i.id
@@ -62,7 +63,8 @@
                p.id AS profile_id,
                o.service_type, o.group_size,
                o.start_time, o.end_time, o.total_amount, o.paid_amount,
-               o.status, o.remark, o.phone AS order_phone, o.cancel_reason, o.cancelled_by, o.is_commented, o.create_time
+               o.status, o.prev_status, o.remark, o.phone AS order_phone, o.cancel_reason, o.cancelled_by,
+               o.cancel_request_by, o.cancel_request_reason, o.cancel_request_time, o.is_commented, o.create_time
         FROM biz_order o
         LEFT JOIN sys_user u ON o.user_id = u.id
         LEFT JOIN sys_user i ON o.interpreter_id = i.id
@@ -82,7 +84,7 @@
         WHERE interpreter_id = #{interpreterId}
           AND order_type = 1
           AND deleted = 0
-          AND status IN (0, 1, 2)
+          AND status IN (0, 1, 2, 7)
     </select>
 
     <update id="updateStatus">
@@ -101,17 +103,73 @@
         SET interpreter_id = #{interpreterId},
             status = #{status},
             update_time = NOW()
-        WHERE id = #{id} AND status = #{expectedStatus}
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0
+          AND interpreter_id = #{interpreterId} AND status = #{expectedStatus}
+          AND end_time &gt; NOW()
+          AND ((#{status} = 1 AND start_time &gt; NOW())
+               OR (#{status} = 2 AND start_time &lt;= NOW()))
     </update>
 
-    <!-- 条件取消：仅当状态仍处于可取消状态时才生效（并发兜底） -->
+    <!-- 直接取消：待接单不限时；待服务只在下单后六小时内，防止过期读竞态 -->
     <update id="cancelOrderConditionally">
         UPDATE biz_order
         SET status = #{status},
             cancelled_by = #{cancelledBy},
             cancel_reason = #{cancelReason},
             update_time = NOW()
-        WHERE id = #{id} AND status IN (0, 1)
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0
+          AND status = #{expectedStatus}
+          AND (status = 0 OR (status = 1 AND create_time &gt;= DATE_SUB(NOW(), INTERVAL 6 HOUR)))
+    </update>
+
+    <!-- 超时或服务中/已完成：保留原状态，等待另一方确认 -->
+    <update id="requestCancelConditionally">
+        UPDATE biz_order
+        SET prev_status = status, status = 7,
+            cancel_request_by = #{requestedBy}, cancel_request_reason = #{reason},
+            cancel_request_time = NOW(), update_time = NOW()
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0
+          AND status = #{expectedStatus} AND status IN (1, 2, 3)
+          AND (status != 1 OR create_time &lt; DATE_SUB(NOW(), INTERVAL 6 HOUR))
+    </update>
+
+    <update id="respondCancelRequestConditionally">
+        UPDATE biz_order
+        SET status = CASE WHEN #{approve} THEN 4 ELSE prev_status END,
+            cancelled_by = CASE WHEN #{approve} THEN cancel_request_by ELSE cancelled_by END,
+            cancel_reason = CASE WHEN #{approve} THEN cancel_request_reason ELSE cancel_reason END,
+            prev_status = NULL,
+            cancel_request_by = NULL, cancel_request_reason = NULL, cancel_request_time = NULL,
+            update_time = NOW()
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0
+          AND status = 7 AND prev_status IN (1, 2, 3) AND cancel_request_by = #{requestedBy}
+    </update>
+
+    <update id="withdrawCancelRequestConditionally">
+        UPDATE biz_order
+        SET status = prev_status, prev_status = NULL,
+            cancel_request_by = NULL, cancel_request_reason = NULL, cancel_request_time = NULL,
+            update_time = NOW()
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0
+          AND status = 7 AND prev_status IN (1, 2, 3) AND cancel_request_by = #{requestedBy}
+    </update>
+
+    <update id="autoCancelStalePendingOrders">
+        UPDATE biz_order SET status = 4, cancelled_by = 'system',
+            cancel_reason = 'pending_timeout', update_time = NOW()
+        WHERE order_type = 1 AND deleted = 0 AND status = 0
+          AND (create_time &lt;= DATE_SUB(NOW(), INTERVAL #{timeoutHours} HOUR) OR start_time &lt;= NOW())
+    </update>
+
+    <update id="autoStartDueOrders">
+        UPDATE biz_order SET status = 2, update_time = NOW()
+        WHERE order_type = 1 AND deleted = 0 AND status = 1
+          AND start_time &lt;= NOW() AND end_time &gt; NOW()
+    </update>
+
+    <update id="autoCompleteExpiredOrders">
+        UPDATE biz_order SET status = 3, update_time = NOW()
+        WHERE order_type = 1 AND deleted = 0 AND status IN (1, 2) AND end_time &lt;= NOW()
     </update>
 
     <!-- 条件完成：仅当状态处于已接单(1)/进行中(2)时才生效（并发兜底） -->
@@ -119,7 +177,7 @@
         UPDATE biz_order
         SET status = #{status},
             update_time = NOW()
-        WHERE id = #{id} AND status IN (1, 2)
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0 AND status IN (1, 2)
     </update>
 
     <!--
@@ -131,7 +189,7 @@
         UPDATE biz_order
         SET paid_amount = #{paidAmount},
             update_time = NOW()
-        WHERE id = #{id}
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0
           AND status IN (1, 2, 3)
           AND paid_amount = 0
     </update>
