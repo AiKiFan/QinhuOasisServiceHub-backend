@@ -284,6 +284,7 @@ public class InterpreterServiceImpl implements InterpreterService {
         int offset = (page - 1) * size;
         long total = orderMapper.countByUserId(userId);
         List<InterpreterOrderVO> list = orderMapper.selectByUserId(userId, offset, size);
+        list.forEach(this::fillReviewEditable);
         return PageResult.of(total, list);
     }
 
@@ -297,6 +298,7 @@ public class InterpreterServiceImpl implements InterpreterService {
         long total = status == null
                 ? orderMapper.countByInterpreterId(interpreterId)
                 : list.size();
+        list.forEach(this::fillReviewEditable);
         return PageResult.of(total, list);
     }
 
@@ -480,6 +482,7 @@ public class InterpreterServiceImpl implements InterpreterService {
         vo.setServiceTypes(profile.getServiceTypes());
         vo.setHourlyRate(profile.getHourlyRate());
         vo.setRating(profile.getRating());
+        vo.setReviewCount(profile.getReviewCount());
         vo.setTotalOrders(profile.getTotalOrders());
         vo.setStatus(profile.getStatus());
         vo.setRejectReason(profile.getRejectReason());
@@ -587,7 +590,15 @@ public class InterpreterServiceImpl implements InterpreterService {
                 .orElseThrow(() -> new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND)));
 
         fillInterpreterContact(vo, order);
+        fillReviewEditable(vo);
         return vo;
+    }
+
+    private void fillReviewEditable(InterpreterOrderVO vo) {
+        vo.setReviewEditable(vo.getStatus() != null && vo.getStatus() == OrderStatus.COMPLETED
+                && vo.getIsCommented() != null && vo.getIsCommented() == 1
+                && vo.getReviewCreateTime() != null
+                && !vo.getReviewCreateTime().isBefore(java.time.LocalDateTime.now().minusDays(7)));
     }
 
     /**

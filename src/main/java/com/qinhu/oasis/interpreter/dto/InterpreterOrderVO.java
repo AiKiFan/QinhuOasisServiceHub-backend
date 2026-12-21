@@ -55,6 +55,9 @@ public class InterpreterOrderVO {
     private LocalDateTime cancelRequestTime;
     /** 是否已评价：0=否 1=是 */
     private Integer isCommented;
+    /** 评价提交时间，由服务层计算是否仍在七天修改期内。 */
+    private LocalDateTime reviewCreateTime;
+    private Boolean reviewEditable;
     private LocalDateTime createTime;
 
     /**

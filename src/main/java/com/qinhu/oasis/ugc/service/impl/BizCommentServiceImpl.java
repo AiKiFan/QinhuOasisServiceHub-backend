@@ -2,6 +2,10 @@ package com.qinhu.oasis.ugc.service.impl;
 
 import cn.hutool.json.JSONUtil;
 import com.qinhu.oasis.common.constant.CommentTargetType;
+import com.qinhu.oasis.common.constant.OrderStatus;
+import com.qinhu.oasis.common.constant.OrderType;
+import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
+import com.qinhu.oasis.tourism.entity.BizOrder;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.PageResult;
@@ -22,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -45,6 +50,7 @@ public class BizCommentServiceImpl implements BizCommentService {
     private final BizCommentMapper bizCommentMapper;
     private final UgcPostMapper ugcPostMapper;
     private final InterpreterProfileMapper interpreterProfileMapper;
+    private final InterpreterOrderMapper interpreterOrderMapper;
     private final RestaurantMapper restaurantMapper;
     private final RestaurantService restaurantService;
     private final I18nUtil i18nUtil;
@@ -52,15 +58,14 @@ public class BizCommentServiceImpl implements BizCommentService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public CommentVO createComment(CreateCommentReq req, Long userId) {
-        // 防止译员自我评价
-        if (CommentTargetType.INTERPRETER == req.getTargetType()) {
-            InterpreterProfile profile = interpreterProfileMapper.selectById(req.getTargetId());
-            if (profile != null && userId.equals(profile.getUserId())) {
-                throw new BizException(ResultCode.SELF_REVIEW_NOT_ALLOWED,
-                        i18nUtil.msg(ResultCode.SELF_REVIEW_NOT_ALLOWED));
-            }
+        if (req.getTargetType() == CommentTargetType.INTERPRETER_ORDER) {
+            throw new BizException(ResultCode.REVIEW_USE_PROFILE, i18nUtil.msg(ResultCode.REVIEW_USE_PROFILE));
         }
-
+        if (req.getTargetType() == CommentTargetType.INTERPRETER) {
+            return req.getParentId() == null ? createInterpreterReview(req, userId)
+                    : replyToInterpreterReview(req, userId);
+        }
+        // 其他业务沿用现有评论写入逻辑
         BizComment existing = CommentTargetType.POST == req.getTargetType()
                 ? null
                 : bizCommentMapper.selectByUserAndTarget(userId, req.getTargetId(), req.getTargetType());
@@ -115,6 +120,123 @@ public class BizCommentServiceImpl implements BizCommentService {
         return vo;
     }
 
+    /** 译员一级评价：订单归属、状态与档案三者一致；每单最多一条。 */
+    private CommentVO createInterpreterReview(CreateCommentReq req, Long userId) {
+        if (req.getOrderId() == null) {
+            throw new BizException(ResultCode.REVIEW_ORDER_REQUIRED, i18nUtil.msg(ResultCode.REVIEW_ORDER_REQUIRED));
+        }
+        if (req.getRating() == null || req.getRating() < 1 || req.getRating() > 5) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
+        InterpreterProfile profile = interpreterProfileMapper.selectById(req.getTargetId());
+        if (profile == null) {
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
+        }
+        if (userId.equals(profile.getUserId())) {
+            throw new BizException(ResultCode.SELF_REVIEW_NOT_ALLOWED, i18nUtil.msg(ResultCode.SELF_REVIEW_NOT_ALLOWED));
+        }
+        BizOrder order = interpreterOrderMapper.selectById(req.getOrderId());
+        if (order == null || order.getOrderType() == null || order.getOrderType() != OrderType.INTERPRETER) {
+            throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
+        }
+        if (!userId.equals(order.getUserId()) || !profile.getUserId().equals(order.getInterpreterId())) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        if (order.getStatus() == null || order.getStatus() != OrderStatus.COMPLETED) {
+            throw new BizException(ResultCode.REVIEW_ORDER_NOT_COMPLETED,
+                    i18nUtil.msg(ResultCode.REVIEW_ORDER_NOT_COMPLETED));
+        }
+        BizComment existing = bizCommentMapper.selectByOrderId(req.getOrderId());
+        if (existing == null) {
+            // 先条件锁定评价资格；插入或聚合失败时事务一并回滚。
+            if (interpreterOrderMapper.markCommentedConditionally(req.getOrderId()) != 1) {
+                throw new BizException(ResultCode.ORDER_ALREADY_COMMENTED,
+                        i18nUtil.msg(ResultCode.ORDER_ALREADY_COMMENTED));
+            }
+            BizComment comment = new BizComment();
+            comment.setUserId(userId);
+            comment.setTargetId(profile.getId());
+            comment.setTargetType(CommentTargetType.INTERPRETER);
+            comment.setOrderId(order.getId());
+            comment.setContent(req.getContent());
+            comment.setRating(req.getRating());
+            comment.setImages(req.getImages() == null ? null : JSONUtil.toJsonStr(req.getImages()));
+            comment.setStatus(COMMENT_STATUS_NORMAL);
+            bizCommentMapper.insert(comment);
+            existing = comment;
+        } else {
+            if (!Objects.equals(existing.getUserId(), userId)
+                    || !Objects.equals(existing.getTargetType(), CommentTargetType.INTERPRETER)
+                    || !Objects.equals(existing.getTargetId(), profile.getId())
+                    || existing.getDeleted() != null && existing.getDeleted() != 0
+                    || existing.getStatus() != null && existing.getStatus() != COMMENT_STATUS_NORMAL) {
+                throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+            }
+            if (existing.getCreateTime() == null
+                    || existing.getCreateTime().isBefore(LocalDateTime.now().minusDays(7))) {
+                throw new BizException(ResultCode.REVIEW_EDIT_EXPIRED, i18nUtil.msg(ResultCode.REVIEW_EDIT_EXPIRED));
+            }
+            existing.setContent(req.getContent());
+            existing.setRating(req.getRating());
+            existing.setImages(req.getImages() == null ? null : JSONUtil.toJsonStr(req.getImages()));
+            if (bizCommentMapper.updateById(existing) != 1) {
+                throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+            }
+        }
+        Double avg = bizCommentMapper.avgRating(profile.getId(), CommentTargetType.INTERPRETER);
+        int count = bizCommentMapper.countRatedByTarget(profile.getId(), CommentTargetType.INTERPRETER);
+        BigDecimal rating = avg == null ? BigDecimal.ZERO.setScale(2)
+                : BigDecimal.valueOf(avg).setScale(2, java.math.RoundingMode.HALF_UP);
+        interpreterProfileMapper.updateRatingAndCount(profile.getId(), rating, count);
+        return commentResult(existing, req, userId);
+    }
+
+    private CommentVO replyToInterpreterReview(CreateCommentReq req, Long userId) {
+        InterpreterProfile profile = interpreterProfileMapper.selectById(req.getTargetId());
+        if (profile == null || !userId.equals(profile.getUserId())) {
+            throw new BizException(ResultCode.REVIEW_INTERPRETER_REPLY_ONLY,
+                    i18nUtil.msg(ResultCode.REVIEW_INTERPRETER_REPLY_ONLY));
+        }
+        if (req.getOrderId() != null || req.getRating() != null || req.getImages() != null) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
+        BizComment root = bizCommentMapper.selectCommentById(req.getParentId(), CommentTargetType.INTERPRETER);
+        if (root == null || root.getParentId() != null || root.getOrderId() == null
+                || !profile.getId().equals(root.getTargetId()) || root.getUserId() == null) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
+        BizOrder order = interpreterOrderMapper.selectById(root.getOrderId());
+        if (order == null || order.getOrderType() == null || order.getOrderType() != OrderType.INTERPRETER
+                || order.getStatus() == null || order.getStatus() != OrderStatus.COMPLETED
+                || !Objects.equals(order.getUserId(), root.getUserId())
+                || !Objects.equals(order.getInterpreterId(), userId)) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
+        BizComment reply = new BizComment();
+        reply.setUserId(userId);
+        reply.setTargetId(profile.getId());
+        reply.setTargetType(CommentTargetType.INTERPRETER);
+        reply.setParentId(root.getId());
+        reply.setReplyToUserId(root.getUserId());
+        reply.setContent(req.getContent());
+        reply.setStatus(COMMENT_STATUS_NORMAL);
+        bizCommentMapper.insert(reply);
+        return commentResult(reply, req, userId);
+    }
+
+    private CommentVO commentResult(BizComment comment, CreateCommentReq req, Long userId) {
+        CommentVO vo = new CommentVO();
+        vo.setId(comment.getId());
+        vo.setUserId(userId);
+        vo.setOrderId(comment.getOrderId());
+        vo.setParentId(comment.getParentId());
+        vo.setReplyToUserId(comment.getReplyToUserId());
+        vo.setContent(req.getContent());
+        vo.setRating(comment.getRating());
+        vo.setImages(comment.getImages());
+        return vo;
+    }
+
     /** 最小可信评论数 */
     private static final int BAYESIAN_C = 5;
     /** 全局默认平均分 */
@@ -146,8 +268,6 @@ public class BizCommentServiceImpl implements BizCommentService {
             double bayesian = bayesianRating(avg, reviewCount);
             double sortScore = bayesian * 20 + Math.log10(reviewCount + 1) * 10;
             restaurantMapper.updateSortScore(targetId, sortScore);
-        } else if (targetType == CommentTargetType.INTERPRETER) {
-            interpreterProfileMapper.updateRating(targetId, rating);
         }
     }
 
@@ -167,7 +287,8 @@ public class BizCommentServiceImpl implements BizCommentService {
         int offset = (page - 1) * size;
         long total = bizCommentMapper.countByTarget(targetId, targetType);
         List<CommentVO> list = bizCommentMapper.selectByTarget(targetId, targetType, offset, size);
-        if (CommentTargetType.POST == targetType && !list.isEmpty()) {
+        if ((CommentTargetType.POST == targetType || CommentTargetType.INTERPRETER == targetType)
+                && !list.isEmpty()) {
             List<Long> rootIds = list.stream().map(CommentVO::getId).toList();
             Map<Long, List<CommentVO>> repliesByRoot = new HashMap<>();
             for (CommentVO reply : bizCommentMapper.selectRepliesByRootIds(rootIds)) {

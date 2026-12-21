@@ -50,8 +50,10 @@ public class InterpreterProfile {
     private String contactPhone;
     /** 微信号（选填），同为线下联系用途 */
     private String contactWechat;
-    /** 综合评分（1.00-5.00） */
+    /** 已完成订单有效评价的平均评分；无评价时为 0.00 */
     private BigDecimal rating;
+    /** 有效评价数，0 时前端展示暂无评分 */
+    private Integer reviewCount;
     /** 历史总接单数 */
     private Integer totalOrders;
     /**

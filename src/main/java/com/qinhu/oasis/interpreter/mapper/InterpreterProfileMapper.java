@@ -120,6 +120,11 @@ public interface InterpreterProfileMapper {
      */
     void updateRating(@Param("id") Long id, @Param("rating") java.math.BigDecimal rating);
 
+    /** 按有效订单评价的聚合结果同步译员评分与评价数。 */
+    void updateRatingAndCount(@Param("id") Long id,
+                              @Param("rating") java.math.BigDecimal rating,
+                              @Param("reviewCount") int reviewCount);
+
     /** 查询所有有证书的译员档案（用于图片清理） */
     List<InterpreterProfile> selectAllForCleanup();
 }

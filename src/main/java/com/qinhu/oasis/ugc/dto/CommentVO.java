@@ -25,6 +25,8 @@ public class CommentVO {
     private String content;
     /** 评分（1-5星，目标为餐厅/服务时有效） */
     private Integer rating;
+    /** 对应译员订单 ID，便于订单评价入口定位已评内容 */
+    private Long orderId;
     /**
      * 评论图片列表（JSON 数组字符串，直接输出为 JSON 数组）
      */

@@ -17,7 +17,7 @@ public class BizComment {
     private Long id;
     private Long userId;
     private Long targetId;
-    /** 目标类型：1-餐厅 2-攻略 3-译员订单 4-车位订单 */
+    /** 目标类型：1-餐厅 2-攻略 3-旧译员订单 4-车位订单 5-译员档案 */
     private Integer targetType;
     private String content;
     /** 评分（1-5星，仅餐厅/服务评价有效） */

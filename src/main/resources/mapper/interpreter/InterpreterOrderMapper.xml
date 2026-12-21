@@ -35,7 +35,11 @@
                o.service_type, o.group_size,
                o.start_time, o.end_time, o.total_amount, o.paid_amount,
                o.status, o.prev_status, o.remark, o.phone AS order_phone, o.cancel_reason, o.cancelled_by,
-               o.cancel_request_by, o.cancel_request_reason, o.cancel_request_time, o.is_commented, o.create_time
+               o.cancel_request_by, o.cancel_request_reason, o.cancel_request_time, o.is_commented, o.create_time,
+               (SELECT c.create_time FROM biz_comment c WHERE c.order_id = o.id
+                   AND c.target_type = 5 AND c.target_id = p.id AND c.user_id = o.user_id
+                   AND c.parent_id IS NULL AND c.deleted = 0 AND c.status = 1
+                   ORDER BY c.id DESC LIMIT 1) AS review_create_time
         FROM biz_order o
         LEFT JOIN sys_user u ON o.user_id = u.id
         LEFT JOIN sys_user i ON o.interpreter_id = i.id
@@ -64,7 +68,11 @@
                o.service_type, o.group_size,
                o.start_time, o.end_time, o.total_amount, o.paid_amount,
                o.status, o.prev_status, o.remark, o.phone AS order_phone, o.cancel_reason, o.cancelled_by,
-               o.cancel_request_by, o.cancel_request_reason, o.cancel_request_time, o.is_commented, o.create_time
+               o.cancel_request_by, o.cancel_request_reason, o.cancel_request_time, o.is_commented, o.create_time,
+               (SELECT c.create_time FROM biz_comment c WHERE c.order_id = o.id
+                   AND c.target_type = 5 AND c.target_id = p.id AND c.user_id = o.user_id
+                   AND c.parent_id IS NULL AND c.deleted = 0 AND c.status = 1
+                   ORDER BY c.id DESC LIMIT 1) AS review_create_time
         FROM biz_order o
         LEFT JOIN sys_user u ON o.user_id = u.id
         LEFT JOIN sys_user i ON o.interpreter_id = i.id
@@ -170,6 +178,12 @@
     <update id="autoCompleteExpiredOrders">
         UPDATE biz_order SET status = 3, update_time = NOW()
         WHERE order_type = 1 AND deleted = 0 AND status IN (1, 2) AND end_time &lt;= NOW()
+    </update>
+
+    <update id="markCommentedConditionally">
+        UPDATE biz_order SET is_commented = 1, update_time = NOW()
+        WHERE id = #{id} AND order_type = 1 AND deleted = 0
+          AND status = 3 AND is_commented = 0
     </update>
 
     <!-- 条件完成：仅当状态处于已接单(1)/进行中(2)时才生效（并发兜底） -->

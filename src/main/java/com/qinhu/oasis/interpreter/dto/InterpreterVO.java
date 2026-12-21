@@ -33,6 +33,7 @@ public class InterpreterVO {
     private Integer serviceTypes;
     private BigDecimal hourlyRate;
     private BigDecimal rating;
+    private Integer reviewCount;
     private Integer totalOrders;
     private Integer status;
     private String rejectReason;

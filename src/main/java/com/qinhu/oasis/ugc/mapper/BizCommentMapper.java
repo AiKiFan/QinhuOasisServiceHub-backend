@@ -80,5 +80,13 @@ public interface BizCommentMapper {
 
     BizComment selectPostCommentById(@Param("id") Long id);
 
+    /** 按订单查询唯一的一级译员评价（包括已删除项，防止复用订单重新刷评）。 */
+    BizComment selectByOrderId(@Param("orderId") Long orderId);
+
+    BizComment selectCommentById(@Param("id") Long id, @Param("targetType") int targetType);
+
+    /** 只统计订单与档案所属译员匹配且已完成的有效一级评价。 */
+    int countRatedByTarget(@Param("targetId") Long targetId, @Param("targetType") int targetType);
+
     List<CommentVO> selectRepliesByRootIds(@Param("rootIds") List<Long> rootIds);
 }

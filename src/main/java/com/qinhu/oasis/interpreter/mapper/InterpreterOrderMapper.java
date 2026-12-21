@@ -150,6 +150,9 @@ public interface InterpreterOrderMapper {
     int autoStartDueOrders();
     int autoCompleteExpiredOrders();
 
+    /** 只允许已完成且尚未评价的译员订单被标记；并发时仅一次成功。 */
+    int markCommentedConditionally(@Param("id") Long id);
+
     /**
      * 条件完成：仅当订单仍处于已接单(1)或进行中(2)时才允许完成
      * <p>与接单/取消同理，避免并发请求把已取消订单改成已完成。</p>

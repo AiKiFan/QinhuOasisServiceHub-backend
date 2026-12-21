@@ -11,7 +11,7 @@
                 #{images}, #{parentId}, #{replyToUserId}, #{orderId})
     </insert>
 
-    <!-- 查询攻略一级评论；回复由服务层按一级评论组装 -->
+    <!-- 查询攻略或译员一级评论；回复由服务层组装 -->
     <select id="selectByTarget" resultType="com.qinhu.oasis.ugc.dto.CommentVO">
         SELECT c.id,
                c.user_id,
@@ -24,6 +24,7 @@
                c.parent_id,
                c.reply_to_user_id,
                reply_user.nickname AS reply_to_nickname,
+               c.order_id,
                c.create_time
         FROM biz_comment c
                  LEFT JOIN sys_user u ON c.user_id = u.id
@@ -33,6 +34,12 @@
           AND c.target_id = #{targetId}
           AND c.target_type = #{targetType}
           AND c.parent_id IS NULL
+          <if test="targetType == 5">
+              AND EXISTS (SELECT 1 FROM biz_order o JOIN interpreter_profile p
+                  ON p.id = c.target_id AND p.user_id = o.interpreter_id
+                  WHERE o.id = c.order_id AND o.order_type = 1 AND o.status = 3 AND o.deleted = 0
+                    AND o.user_id = c.user_id AND c.rating BETWEEN 1 AND 5)
+          </if>
         ORDER BY c.id DESC
         LIMIT #{offset}, #{size}
     </select>
@@ -52,16 +59,18 @@
     </select>
 
     <select id="countByTarget" resultType="long">
-        SELECT COUNT(*)
-        FROM biz_comment
-        WHERE deleted = 0
-          AND status = 1
-          AND target_id = #{targetId}
-          AND target_type = #{targetType}
-          AND parent_id IS NULL
+        SELECT COUNT(*) FROM biz_comment c
+        WHERE c.deleted = 0 AND c.status = 1 AND c.target_id = #{targetId}
+          AND c.target_type = #{targetType} AND c.parent_id IS NULL
+          <if test="targetType == 5">
+              AND EXISTS (SELECT 1 FROM biz_order o JOIN interpreter_profile p
+                  ON p.id = c.target_id AND p.user_id = o.interpreter_id
+                  WHERE o.id = c.order_id AND o.order_type = 1 AND o.status = 3 AND o.deleted = 0
+                    AND o.user_id = c.user_id AND c.rating BETWEEN 1 AND 5)
+          </if>
     </select>
 
-    <!-- 根据用户+目标查询已有评价（餐厅、译员评价仍复用原记录） -->
+    <!-- 餐厅评价按用户+目标复用；译员评价独立按订单 ID 查找 -->
     <select id="selectByUserAndTarget" resultType="com.qinhu.oasis.ugc.entity.BizComment">
         SELECT * FROM biz_comment
         WHERE deleted = 0
@@ -110,14 +119,36 @@
           AND deleted = 0
     </update>
 
-    <!-- 统计目标的有效评论平均分 -->
+    <select id="selectByOrderId" resultType="com.qinhu.oasis.ugc.entity.BizComment">
+        SELECT * FROM biz_comment WHERE order_id = #{orderId} AND target_type IN (3, 5)
+          AND parent_id IS NULL LIMIT 1
+    </select>
+
+    <select id="selectCommentById" resultType="com.qinhu.oasis.ugc.entity.BizComment">
+        SELECT * FROM biz_comment WHERE id = #{id} AND target_type = #{targetType}
+          AND status = 1 AND deleted = 0
+    </select>
+
+    <select id="countRatedByTarget" resultType="int">
+        SELECT COUNT(*) FROM biz_comment c
+        JOIN biz_order o ON o.id = c.order_id AND o.order_type = 1 AND o.status = 3 AND o.deleted = 0
+        JOIN interpreter_profile p ON p.id = c.target_id AND p.user_id = o.interpreter_id
+        WHERE c.target_id = #{targetId} AND c.target_type = #{targetType}
+          AND c.parent_id IS NULL AND c.rating BETWEEN 1 AND 5 AND c.status = 1 AND c.deleted = 0
+          AND o.user_id = c.user_id
+    </select>
+
+    <!-- 统计有效评论平均分；译员只计已完成订单且与档案绑定的评价 -->
     <select id="avgRating" resultType="java.lang.Double">
-        SELECT AVG(rating) FROM biz_comment
-        WHERE deleted = 0
-          AND status = 1
-          AND target_id = #{targetId}
-          AND target_type = #{targetType}
-          AND rating IS NOT NULL
+        SELECT AVG(c.rating) FROM biz_comment c
+        <if test="targetType == 5">
+            JOIN biz_order o ON o.id = c.order_id AND o.order_type = 1 AND o.status = 3 AND o.deleted = 0
+            JOIN interpreter_profile p ON p.id = c.target_id AND p.user_id = o.interpreter_id
+        </if>
+        WHERE c.deleted = 0 AND c.status = 1 AND c.target_id = #{targetId}
+          AND c.target_type = #{targetType} AND c.rating IS NOT NULL
+          <if test="targetType == 5">AND c.parent_id IS NULL AND c.rating BETWEEN 1 AND 5
+              AND o.user_id = c.user_id</if>
     </select>
 
 </mapper>

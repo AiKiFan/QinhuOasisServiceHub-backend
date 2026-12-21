@@ -22,7 +22,7 @@ public class CreateCommentReq {
     @NotNull(message = "{validation.targetId.notNull}")
     private Long targetId;
 
-    /** 目标类型：1-餐厅 2-攻略 3-译员订单 4-车位订单 */
+    /** 目标类型：1-餐厅 2-攻略 3-旧译员订单(只读) 4-车位订单 5-译员档案 */
     @NotNull(message = "{validation.targetType.notNull}")
     private Integer targetType;
 
