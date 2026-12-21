@@ -71,6 +71,15 @@ public interface InterpreterOrderMapper {
      */
     long countByInterpreterId(@Param("interpreterId") Long interpreterId);
 
+    /** 在数据库中按状态筛选后再分页，避免只过滤当前页导致结果遗漏。 */
+    List<InterpreterOrderVO> selectByInterpreterIdAndStatus(@Param("interpreterId") Long interpreterId,
+                                                             @Param("status") Integer status,
+                                                             @Param("offset") int offset,
+                                                             @Param("size") int size);
+
+    long countByInterpreterIdAndStatus(@Param("interpreterId") Long interpreterId,
+                                       @Param("status") Integer status);
+
     /**
      * 统计译员名下未完成的翻译订单数（待接单/待服务/服务中/取消待确认）
      *

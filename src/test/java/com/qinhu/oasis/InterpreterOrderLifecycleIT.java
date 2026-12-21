@@ -59,6 +59,20 @@ class InterpreterOrderLifecycleIT {
 
     @Test
     @Sql(statements = "DELETE FROM biz_order WHERE order_no LIKE 'IT-LIFE-%'")
+    void receivedStatusFilterCountsBeforePagination() {
+        long pending = add("filter-pending", 0, 1, 14, 16);
+        long requested = add("filter-requested", 7, 7, 15, 17);
+        assertThat(mapper.countByInterpreterIdAndStatus(INTERPRETER, 7)).isGreaterThanOrEqualTo(1);
+        var rows = mapper.selectByInterpreterIdAndStatus(INTERPRETER, 7, 0, 1);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getId()).isEqualTo(requested);
+        assertThat(rows.get(0).getStatus()).isEqualTo(7);
+        assertThat(mapper.selectByInterpreterIdAndStatus(INTERPRETER, 7, 1, 1)).isEmpty();
+        assertThat(status(pending)).isEqualTo(0);
+    }
+
+    @Test
+    @Sql(statements = "DELETE FROM biz_order WHERE order_no LIKE 'IT-LIFE-%'")
     void sixHourBoundaryRequestAndWithdrawPreserveBookingSlot() {
         long recent = add("recent", 1, 1, 10, 12);
         long old = add("old", 2, 7, 11, 13);
