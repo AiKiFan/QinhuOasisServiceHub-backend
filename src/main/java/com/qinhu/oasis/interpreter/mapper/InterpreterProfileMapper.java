@@ -125,6 +125,9 @@ public interface InterpreterProfileMapper {
                               @Param("rating") java.math.BigDecimal rating,
                               @Param("reviewCount") int reviewCount);
 
+    /** 订单状态变化后，按当前有效已完成订单的评价重算档案分数。 */
+    int refreshReviewScoreByUserId(@Param("userId") Long userId);
+
     /** 查询所有有证书的译员档案（用于图片清理） */
     List<InterpreterProfile> selectAllForCleanup();
 }

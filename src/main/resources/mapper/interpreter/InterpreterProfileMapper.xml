@@ -119,6 +119,24 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 只读当前已完成且归属合法的订单评价；零条时归零，不删除历史评价。 -->
+    <update id="refreshReviewScoreByUserId">
+        UPDATE interpreter_profile p
+        LEFT JOIN (
+            SELECT c.target_id, COUNT(*) AS valid_count, ROUND(AVG(c.rating), 2) AS valid_rating
+            FROM biz_comment c
+            JOIN biz_order o ON o.id = c.order_id AND o.order_type = 1
+                AND o.status = 3 AND o.deleted = 0 AND o.user_id = c.user_id
+            JOIN interpreter_profile owner ON owner.id = c.target_id AND owner.user_id = o.interpreter_id
+            WHERE c.target_type = 5 AND c.parent_id IS NULL AND c.deleted = 0
+                AND c.status = 1 AND c.rating BETWEEN 1 AND 5
+            GROUP BY c.target_id
+        ) agg ON agg.target_id = p.id
+        SET p.review_count = COALESCE(agg.valid_count, 0),
+            p.rating = COALESCE(agg.valid_rating, 0.00), p.update_time = NOW()
+        WHERE p.user_id = #{userId}
+    </update>
+
     <!-- 图片清理：查询所有有证书的译员档案 -->
     <select id="selectAllForCleanup" resultType="com.qinhu.oasis.interpreter.entity.InterpreterProfile">
         SELECT * FROM interpreter_profile

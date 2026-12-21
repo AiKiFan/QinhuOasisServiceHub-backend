@@ -216,6 +216,10 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
+        // 完成后发起协商即不再公开评价；拒绝/撤回时重新计入，最终取消时保持排除。
+        if (status == OrderStatus.COMPLETED) {
+            profileMapper.refreshReviewScoreByUserId(order.getInterpreterId());
+        }
         log.info("Interpreter order cancellation action: orderId={}, operatorId={}, previousStatus={}",
                 orderId, userId, status);
     }
@@ -233,6 +237,9 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (orderMapper.respondCancelRequestConditionally(orderId, requestedBy, approve) == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
+        if (OrderStatus.COMPLETED == order.getPrevStatus()) {
+            profileMapper.refreshReviewScoreByUserId(order.getInterpreterId());
+        }
     }
 
     @Override
@@ -247,6 +254,9 @@ public class InterpreterServiceImpl implements InterpreterService {
         }
         if (orderMapper.withdrawCancelRequestConditionally(orderId, requestedBy) == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        if (OrderStatus.COMPLETED == order.getPrevStatus()) {
+            profileMapper.refreshReviewScoreByUserId(order.getInterpreterId());
         }
     }
 
@@ -291,13 +301,12 @@ public class InterpreterServiceImpl implements InterpreterService {
     @Override
     public PageResult<InterpreterOrderVO> listReceivedOrders(Long interpreterId, Integer status, int page, int size) {
         int offset = (page - 1) * size;
-        List<InterpreterOrderVO> list = orderMapper.selectByInterpreterId(interpreterId, offset, size);
-        if (status != null) {
-            list = list.stream().filter(o -> o.getStatus().equals(status)).collect(Collectors.toList());
-        }
+        List<InterpreterOrderVO> list = status == null
+                ? orderMapper.selectByInterpreterId(interpreterId, offset, size)
+                : orderMapper.selectByInterpreterIdAndStatus(interpreterId, status, offset, size);
         long total = status == null
                 ? orderMapper.countByInterpreterId(interpreterId)
-                : list.size();
+                : orderMapper.countByInterpreterIdAndStatus(interpreterId, status);
         list.forEach(this::fillReviewEditable);
         return PageResult.of(total, list);
     }

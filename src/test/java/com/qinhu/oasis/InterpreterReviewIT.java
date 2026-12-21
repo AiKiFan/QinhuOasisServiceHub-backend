@@ -2,6 +2,7 @@ package com.qinhu.oasis;
 
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
+import com.qinhu.oasis.interpreter.service.InterpreterService;
 import com.qinhu.oasis.ugc.dto.CommentVO;
 import com.qinhu.oasis.ugc.dto.CreateCommentReq;
 import com.qinhu.oasis.ugc.service.BizCommentService;
@@ -36,6 +37,7 @@ class InterpreterReviewIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired BizCommentService service;
     @Autowired InterpreterOrderMapper orders;
+    @Autowired InterpreterService interpreterService;
 
     private void fixture() {
         jdbc.update("INSERT INTO interpreter_profile (id,user_id,real_name,student_id,contact_phone,"
@@ -90,5 +92,57 @@ class InterpreterReviewIT {
         assertThatThrownBy(() -> service.createComment(edit, TOURIST)).isInstanceOf(BizException.class);
         jdbc.update("UPDATE biz_order SET status=7 WHERE id=998842");
         assertThatThrownBy(() -> service.createComment(req(998842L, 5), TOURIST)).isInstanceOf(BizException.class);
+    }
+
+    @Test void cancelAfterReviewExcludesHistoryFromPublicScoreButPreservesRows() {
+        fixture();
+        CommentVO first = service.createComment(req(998841L, 5), TOURIST);
+        CommentVO second = service.createComment(req(998842L, 3), TOURIST);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("4.00");
+        assertThat(service.listComments(PROFILE,5,1,10).getTotal()).isEqualTo(2);
+
+        interpreterService.cancelOrder(998841L, TOURIST, "行程变更"); // 已完成订单只生成申请，不终结
+        assertThat(orders.selectById(998841L).getStatus()).isEqualTo(7);
+        assertThat(service.listComments(PROFILE,5,1,10).getTotal()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("3.00");
+        interpreterService.respondCancelRequest(998841L, INTERPRETER, false); // 拒绝后恢复评价
+        assertThat(service.listComments(PROFILE,5,1,10).getTotal()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
+                .isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("4.00");
+
+        interpreterService.cancelOrder(998841L, TOURIST, "行程变更");
+        interpreterService.respondCancelRequest(998841L, INTERPRETER, true); // 同意后永久取消
+        assertThat(orders.selectById(998841L).getStatus()).isEqualTo(4);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_comment WHERE id IN (?,?)", Integer.class,
+                first.getId(), second.getId())).isEqualTo(2);
+        assertThat(service.listComments(PROFILE,5,1,10).getTotal()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("3.00");
+    }
+
+    @Test void withdrawnRequestRestoresPublicReviewAndScore() {
+        fixture();
+        CommentVO review = service.createComment(req(998841L, 4), TOURIST);
+        interpreterService.cancelOrder(998841L, TOURIST, "待确认");
+        assertThat(service.listComments(PROFILE, 5, 1, 10).getTotal()).isZero();
+        assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("0.00");
+        interpreterService.withdrawCancelRequest(998841L, TOURIST);
+        assertThat(orders.selectById(998841L).getStatus()).isEqualTo(3);
+        assertThat(service.listComments(PROFILE, 5, 1, 10).getTotal()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("4.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_comment WHERE id=?", Integer.class, review.getId()))
+                .isEqualTo(1);
     }
 }
