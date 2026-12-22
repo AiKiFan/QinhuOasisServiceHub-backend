@@ -1,6 +1,8 @@
 package com.qinhu.oasis.interpreter.service;
 
+import com.qinhu.oasis.common.constant.InterpreterStatus;
 import com.qinhu.oasis.common.constant.OrderStatus;
+import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
@@ -21,6 +23,7 @@ import org.mockito.quality.Strictness;
 
 import java.time.LocalDateTime;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -132,6 +135,32 @@ class InterpreterOrderLifecycleTest {
         withdraw.verify(orderMapper).withdrawCancelRequestConditionally(ORDER, "user");
         withdraw.verify(scoreService).recalculateLocked(PROFILE_ID);
         verify(scoreService, times(3)).recalculateLocked(PROFILE_ID);
+    }
+
+    @Test void receivedOrdersRequireApprovedOrPausedInterpreterProfile() {
+        when(orderMapper.selectByInterpreterId(anyLong(), anyInt(), anyInt())).thenReturn(java.util.List.of());
+        when(orderMapper.countByInterpreterId(anyLong())).thenReturn(0L);
+        // 无译员档案（普通游客/管理员）拒绝访问接单列表
+        assertThatThrownBy(() -> service.listReceivedOrders(INTERPRETER, null, 1, 10))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.FORBIDDEN);
+        verify(orderMapper, never()).selectByInterpreterId(anyLong(), anyInt(), anyInt());
+
+        InterpreterProfile profile = new InterpreterProfile();
+        profile.setUserId(INTERPRETER);
+        when(profileMapper.selectByUserId(INTERPRETER)).thenReturn(profile);
+        for (int blocked : new int[]{InterpreterStatus.PENDING, InterpreterStatus.REJECTED}) {
+            profile.setStatus(blocked);
+            assertThatThrownBy(() -> service.listReceivedOrders(INTERPRETER, null, 1, 10))
+                    .isInstanceOf(BizException.class);
+        }
+        // 已通过审核与暂停接单（仍可查看历史订单）允许访问
+        profile.setStatus(InterpreterStatus.APPROVED);
+        assertThat(service.listReceivedOrders(INTERPRETER, null, 1, 10).getTotal()).isZero();
+        profile.setStatus(InterpreterStatus.PAUSED);
+        assertThat(service.listReceivedOrders(INTERPRETER, null, 1, 10).getTotal()).isZero();
+        verify(orderMapper, times(2)).selectByInterpreterId(eq(INTERPRETER), eq(0), eq(10));
     }
 
     @Test void completingOrderAllowsTouristButNotStrangerOrPendingCancel() {

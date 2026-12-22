@@ -114,7 +114,7 @@ public class InterpreterOrderController {
     }
 
     /**
-     * 译员查看收到的订单列表（需登录，译员角色）
+     * 译员查看收到的订单列表（需登录，且当前用户存在已通过或暂停接单的译员档案；按本人译员用户 ID 查询）
      *
      * @param status 状态筛选（不传则查全部）
      * @param page   页码，默认1

@@ -23,6 +23,7 @@ import com.qinhu.oasis.ugc.mapper.UgcPostMapper;
 import com.qinhu.oasis.ugc.service.BizCommentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,6 +48,10 @@ public class BizCommentServiceImpl implements BizCommentService {
 
     /** 评论默认正常状态 */
     private static final int COMMENT_STATUS_NORMAL = 1;
+    /** 每条一级译员评价最多允许的译员回复条数 */
+    private static final int MAX_INTERPRETER_REPLIES_PER_REVIEW = 1;
+    /** 评价配图数量上限（与 CreateCommentReq 上的 @Size 保持一致，服务层兜底校验） */
+    private static final int MAX_REVIEW_IMAGES = 3;
 
     private final BizCommentMapper bizCommentMapper;
     private final UgcPostMapper ugcPostMapper;
@@ -56,6 +61,14 @@ public class BizCommentServiceImpl implements BizCommentService {
     private final RestaurantMapper restaurantMapper;
     private final RestaurantService restaurantService;
     private final I18nUtil i18nUtil;
+
+    /** 允许的 UGC 图片前缀所属 bucket；FileStorageService 上传后返回 "/{bucket}/{objectName}" */
+    @Value("${minio.buckets.ugc-images:qosh-ugc-images}")
+    private String ugcImagesBucket = "qosh-ugc-images";
+
+    /** MinIO 对外访问地址，用于兼容历史上以绝对地址落库的图片；为空时只接受相对路径 */
+    @Value("${minio.endpoint:}")
+    private String minioEndpoint = "";
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -132,6 +145,7 @@ public class BizCommentServiceImpl implements BizCommentService {
         if (req.getRating() == null || req.getRating() < 1 || req.getRating() > 5) {
             throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
         }
+        validateReviewImages(req.getImages());
         InterpreterProfile profile = interpreterProfileMapper.selectById(req.getTargetId());
         if (profile == null) {
             throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
@@ -207,10 +221,15 @@ public class BizCommentServiceImpl implements BizCommentService {
         if (req.getOrderId() != null || req.getRating() != null || req.getImages() != null) {
             throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
         }
-        BizComment root = bizCommentMapper.selectCommentById(req.getParentId(), CommentTargetType.INTERPRETER);
+        // 先锁一级评价行，串行化同一评价上的并发回复，避免回复条数上限被并发穿透
+        BizComment root = bizCommentMapper.selectCommentByIdForUpdate(req.getParentId(), CommentTargetType.INTERPRETER);
         if (root == null || root.getParentId() != null || root.getOrderId() == null
                 || !profile.getId().equals(root.getTargetId()) || root.getUserId() == null) {
             throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
+        if (bizCommentMapper.countInterpreterReplies(root.getId()) >= MAX_INTERPRETER_REPLIES_PER_REVIEW) {
+            throw new BizException(ResultCode.REVIEW_REPLY_LIMITED,
+                    i18nUtil.msg(ResultCode.REVIEW_REPLY_LIMITED));
         }
         BizOrder order = interpreterOrderMapper.selectById(root.getOrderId());
         if (order == null || order.getOrderType() == null || order.getOrderType() != OrderType.INTERPRETER
@@ -229,6 +248,54 @@ public class BizCommentServiceImpl implements BizCommentService {
         reply.setStatus(COMMENT_STATUS_NORMAL);
         bizCommentMapper.insert(reply);
         return commentResult(reply, req, userId);
+    }
+
+    /**
+     * 校验译员评价配图：只允许本站 UGC bucket 上传产生的地址
+     * <p>接受相对路径 {@code /{bucket}/{objectName}}（当前上传格式）与以配置的 MinIO 访问地址开头的
+     * 历史绝对地址；外链、{@code javascript:}、{@code data:}、路径穿越等一律拒绝。</p>
+     */
+    private void validateReviewImages(List<String> images) {
+        if (images == null) {
+            return;
+        }
+        if (images.size() > MAX_REVIEW_IMAGES) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
+        for (String image : images) {
+            if (!isAllowedReviewImage(image)) {
+                throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+            }
+        }
+    }
+
+    private boolean isAllowedReviewImage(String url) {
+        if (url == null || url.isBlank() || !url.equals(url.trim())) {
+            return false;
+        }
+        String bucket = (ugcImagesBucket == null || ugcImagesBucket.isBlank()) ? "qosh-ugc-images" : ugcImagesBucket;
+        String relativePrefix = "/" + bucket + "/";
+        String path;
+        if (url.startsWith(relativePrefix)) {
+            path = url;
+        } else {
+            String endpoint = minioEndpoint == null ? "" : minioEndpoint.trim().replaceAll("/+$", "");
+            if (endpoint.isEmpty() || !url.startsWith(endpoint + relativePrefix)) {
+                return false;
+            }
+            path = url.substring(endpoint.length());
+        }
+        String objectName = path.substring(relativePrefix.length());
+        if (objectName.isEmpty() || objectName.endsWith("/")) {
+            return false;
+        }
+        for (String segment : objectName.split("/", -1)) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)
+                    || !segment.matches("[A-Za-z0-9._-]+")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private CommentVO commentResult(BizComment comment, CreateCommentReq req, Long userId) {

@@ -54,6 +54,7 @@ public enum ResultCode {
  REVIEW_ORDER_REQUIRED(3006, "review.order.required"),
  REVIEW_USE_PROFILE(3007, "review.use.profile"),
  REVIEW_INTERPRETER_REPLY_ONLY(3008, "review.interpreter.reply.only"),
+ REVIEW_REPLY_LIMITED(3009, "review.reply.limited"),
 
  // 车位域
  PARKING_STOCK_EMPTY(4001, "parking.stock.empty"),

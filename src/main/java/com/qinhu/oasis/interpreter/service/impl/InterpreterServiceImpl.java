@@ -313,6 +313,13 @@ public class InterpreterServiceImpl implements InterpreterService {
 
     @Override
     public PageResult<InterpreterOrderVO> listReceivedOrders(Long interpreterId, Integer status, int page, int size) {
+        // 仅已通过审核或暂停接单（仍可查看历史订单）的译员档案可访问接单列表
+        InterpreterProfile profile = profileMapper.selectByUserId(interpreterId);
+        Integer profileStatus = profile == null ? null : profile.getStatus();
+        if (profileStatus == null
+                || (profileStatus != InterpreterStatus.APPROVED && profileStatus != InterpreterStatus.PAUSED)) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
         int offset = (page - 1) * size;
         List<InterpreterOrderVO> list = status == null
                 ? orderMapper.selectByInterpreterId(interpreterId, offset, size)

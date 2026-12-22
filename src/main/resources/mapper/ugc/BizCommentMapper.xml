@@ -129,6 +129,19 @@
           AND status = 1 AND deleted = 0
     </select>
 
+    <!-- 译员回复前锁定一级评价行，串行化同一评价上的并发回复，避免条数上限被并发穿透 -->
+    <select id="selectCommentByIdForUpdate" resultType="com.qinhu.oasis.ugc.entity.BizComment">
+        SELECT * FROM biz_comment WHERE id = #{id} AND target_type = #{targetType}
+          AND status = 1 AND deleted = 0
+        FOR UPDATE
+    </select>
+
+    <!-- 统计某条一级评价下的有效译员回复条数 -->
+    <select id="countInterpreterReplies" resultType="int">
+        SELECT COUNT(*) FROM biz_comment
+        WHERE parent_id = #{parentId} AND target_type = 5 AND deleted = 0 AND status = 1
+    </select>
+
     <!-- 评分重算用当前读：锁定读（FOR SHARE）绕过可重复读旧快照，读到最新已提交的有效一级评价评分 -->
     <select id="selectValidRatingListForUpdate" resultType="java.lang.Integer">
         SELECT c.rating FROM biz_comment c

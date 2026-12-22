@@ -65,7 +65,7 @@ class InterpreterReviewServiceTest {
         CreateCommentReq req = new CreateCommentReq();
         req.setTargetType(CommentTargetType.INTERPRETER); req.setTargetId(profileId);
         req.setOrderId(orderId); req.setRating(4); req.setContent("服务可靠");
-        req.setImages(List.of("/ugc-images/one.jpg"));
+        req.setImages(List.of("/qosh-ugc-images/20261222/one.jpg"));
         return req;
     }
 
@@ -126,16 +126,61 @@ class InterpreterReviewServiceTest {
         BizComment root = new BizComment();
         root.setId(77L); root.setTargetType(5); root.setTargetId(profileId);
         root.setOrderId(orderId); root.setUserId(user);
-        when(comments.selectCommentById(77L, 5)).thenReturn(root);
+        when(comments.selectCommentByIdForUpdate(77L, 5)).thenReturn(root);
         CreateCommentReq req = request();
         req.setParentId(77L); req.setOrderId(null); req.setRating(null); req.setImages(null);
         assertThatThrownBy(() -> service.createComment(req, user)).isInstanceOf(BizException.class);
+        when(comments.countInterpreterReplies(77L)).thenReturn(0);
         service.createComment(req, interpreter);
         verify(comments).insert(argThat(c -> c.getParentId().equals(77L)
                 && c.getReplyToUserId().equals(user) && c.getRating() == null && c.getOrderId() == null));
         verify(scoreService, never()).lockByProfileId(anyLong());
         verify(scoreService, never()).recalculateLocked(anyLong());
         verify(profiles, never()).updateRatingAndCount(anyLong(), any(), anyInt());
+    }
+
+    @Test void secondInterpreterReplyOnSameReviewIsRejected() {
+        BizComment root = new BizComment();
+        root.setId(77L); root.setTargetType(5); root.setTargetId(profileId);
+        root.setOrderId(orderId); root.setUserId(user);
+        when(comments.selectCommentByIdForUpdate(77L, 5)).thenReturn(root);
+        when(comments.countInterpreterReplies(77L)).thenReturn(1);
+        CreateCommentReq req = request();
+        req.setParentId(77L); req.setOrderId(null); req.setRating(null); req.setImages(null);
+
+        assertThatThrownBy(() -> service.createComment(req, interpreter))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.REVIEW_REPLY_LIMITED);
+        verify(comments, never()).insert(any());
+    }
+
+    @Test void reviewImagesMustUseSiteUgcStorage() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "minioEndpoint", "http://localhost:9000");
+        // 外链、脚本伪协议、数据协议、路径穿越与超量图片均拒绝
+        for (String bad : List.of("https://evil.example.com/a.jpg", "javascript:alert(1)", "data:image/png;base64,AAAA",
+                "/qosh-ugc-images/../secret.jpg", "/other-bucket/a.jpg", " /qosh-ugc-images/a.jpg", "")) {
+            CreateCommentReq req = request();
+            req.setImages(List.of(bad));
+            assertThatThrownBy(() -> service.createComment(req, user))
+                    .as("非法图片地址应被拒绝: %s", bad)
+                    .isInstanceOf(BizException.class);
+        }
+        CreateCommentReq tooMany = request();
+        tooMany.setImages(List.of("/qosh-ugc-images/a.jpg", "/qosh-ugc-images/b.jpg",
+                "/qosh-ugc-images/c.jpg", "/qosh-ugc-images/d.jpg"));
+        assertThatThrownBy(() -> service.createComment(tooMany, user)).isInstanceOf(BizException.class);
+        verify(comments, never()).insert(any());
+
+        // 历史绝对地址（与配置的 minio.endpoint 一致）与清空图片允许通过
+        CreateCommentReq legacy = request();
+        legacy.setImages(List.of("http://localhost:9000/qosh-ugc-images/20260524/old.jpg"));
+        service.createComment(legacy, user);
+        verify(comments).insert(argThat(c -> c.getImages().contains("old.jpg")));
+        CreateCommentReq cleared = request();
+        cleared.setImages(List.of());
+        service.createComment(cleared, user);
+        verify(comments, times(2)).insert(any());
     }
 
     @Test void nonInterpreterCommentIgnoresIncomingOrderId() {

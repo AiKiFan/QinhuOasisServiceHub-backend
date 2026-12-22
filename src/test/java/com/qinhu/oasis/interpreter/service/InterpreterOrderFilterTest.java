@@ -1,7 +1,9 @@
 package com.qinhu.oasis.interpreter.service;
 
+import com.qinhu.oasis.common.constant.InterpreterStatus;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.interpreter.dto.InterpreterOrderVO;
+import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
 import com.qinhu.oasis.interpreter.service.impl.InterpreterServiceImpl;
@@ -26,6 +28,10 @@ class InterpreterOrderFilterTest {
     @InjectMocks InterpreterServiceImpl service;
 
     @Test void pendingCancellationFilterPaginatesInDatabase() {
+        InterpreterProfile profile = new InterpreterProfile();
+        profile.setUserId(26L);
+        profile.setStatus(InterpreterStatus.APPROVED);
+        when(profiles.selectByUserId(26L)).thenReturn(profile);
         InterpreterOrderVO vo = new InterpreterOrderVO();
         vo.setStatus(7);
         when(orders.selectByInterpreterIdAndStatus(26L, 7, 10, 10)).thenReturn(List.of(vo));

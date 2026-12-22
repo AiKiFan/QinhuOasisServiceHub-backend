@@ -56,7 +56,7 @@ class InterpreterReviewIT {
         CreateCommentReq r = new CreateCommentReq();
         r.setTargetId(PROFILE); r.setTargetType(5); r.setOrderId(order);
         r.setRating(rating); r.setContent("真实服务评价");
-        r.setImages(List.of("/ugc-images/test.jpg"));
+        r.setImages(List.of("/qosh-ugc-images/20261222/test.jpg"));
         return r;
     }
 
@@ -167,5 +167,38 @@ class InterpreterReviewIT {
                 .isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
                 .isEqualByComparingTo("5.00");
+    }
+
+    @Test void interpreterReplyIsLimitedToOnePerReviewAndImagesMustComeFromSiteStorage() {
+        fixture();
+        CommentVO review = service.createComment(req(998841L, 5), TOURIST);
+
+        // 第一次回复成功，第二次回复被拒且不落库
+        CreateCommentReq reply = req(998841L, 5);
+        reply.setOrderId(null); reply.setRating(null); reply.setImages(null); reply.setParentId(review.getId());
+        reply.setContent("感谢认可");
+        service.createComment(reply, INTERPRETER);
+        reply.setContent("再次感谢");
+        assertThatThrownBy(() -> service.createComment(reply, INTERPRETER))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(com.qinhu.oasis.common.result.ResultCode.REVIEW_REPLY_LIMITED);
+        assertThat(service.listComments(PROFILE, 5, 1, 10).getList().get(0).getReplies()).hasSize(1);
+
+        // 评价配图只接受本站 UGC 存储地址（含历史绝对地址），其余一律参数错误
+        for (String bad : List.of("https://evil.example.com/x.jpg", "javascript:alert(1)", "data:image/png;base64,AAAA",
+                "/qosh-ugc-images/../other.jpg")) {
+            CreateCommentReq invalid = req(998841L, 5);
+            invalid.setImages(List.of(bad));
+            assertThatThrownBy(() -> service.createComment(invalid, TOURIST))
+                    .as("非法图片地址应被拒绝: %s", bad).isInstanceOf(BizException.class);
+        }
+        CreateCommentReq edit = req(998841L, 4);
+        edit.setImages(List.of("http://localhost:9000/qosh-ugc-images/20260524/legacy.jpg"));
+        service.createComment(edit, TOURIST);
+        edit.setImages(List.of());
+        service.createComment(edit, TOURIST);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("4.00");
     }
 }

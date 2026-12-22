@@ -71,7 +71,7 @@ class InterpreterReviewConcurrencyIT {
         r.setOrderId(order);
         r.setRating(rating);
         r.setContent("并发表述验证");
-        r.setImages(List.of("/ugc-images/test.jpg"));
+        r.setImages(List.of("/qosh-ugc-images/20261222/test.jpg"));
         return r;
     }
 
