@@ -190,7 +190,7 @@ public class InterpreterServiceImpl implements InterpreterService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void cancelOrder(Long orderId, Long userId, String reason) {
+    public String cancelOrder(Long orderId, Long userId, String reason) {
         BizOrder order = orderMapper.selectById(orderId);
         if (order == null) {
             throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
@@ -202,31 +202,38 @@ public class InterpreterServiceImpl implements InterpreterService {
         }
         int status = order.getStatus();
         String requestedBy = isUser ? "user" : "interpreter";
-        boolean withinSixHours = order.getCreateTime() != null
-                && !order.getCreateTime().isBefore(LocalDateTime.now().minusHours(6));
         if (status != OrderStatus.PENDING && status != OrderStatus.WAITING_SERVICE
-                && status != OrderStatus.IN_PROGRESS && status != OrderStatus.COMPLETED) {
+                && status != OrderStatus.IN_PROGRESS) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
         // 先锁译员档案行，再改订单状态：与评价评分重算的加锁顺序保持一致（档案行 → 订单/评价行），避免死锁
-        Long lockedProfileId = status == OrderStatus.PENDING
-                ? null : interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId());
+        interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId());
+        // 直接取消与协商窗口统一由 SQL 的 NOW() 与 start_time 判定，服务层不再用应用时钟预判
         int affected;
-        if (status == OrderStatus.PENDING || (status == OrderStatus.WAITING_SERVICE && withinSixHours)) {
+        String action;
+        if (status == OrderStatus.PENDING) {
             affected = orderMapper.cancelOrderConditionally(
                     orderId, OrderStatus.CANCELLED, requestedBy, reason, status);
+            action = "cancelled";
+        } else if (status == OrderStatus.WAITING_SERVICE) {
+            affected = orderMapper.cancelOrderConditionally(
+                    orderId, OrderStatus.CANCELLED, requestedBy, reason, status);
+            if (affected > 0) {
+                action = "cancelled";
+            } else {
+                affected = orderMapper.requestCancelConditionally(orderId, status, requestedBy, reason);
+                action = "cancelRequested";
+            }
         } else {
             affected = orderMapper.requestCancelConditionally(orderId, status, requestedBy, reason);
+            action = "cancelRequested";
         }
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 完成后发起协商即不再公开评价；拒绝/撤回时重新计入，最终取消时保持排除。统一走当前读重算。
-        if (status == OrderStatus.COMPLETED) {
-            interpreterScoreService.recalculateLocked(lockedProfileId);
-        }
-        log.info("Interpreter order cancellation action: orderId={}, operatorId={}, previousStatus={}",
-                orderId, userId, status);
+        log.info("Interpreter order cancellation action: orderId={}, operatorId={}, previousStatus={}, action={}",
+                orderId, userId, status, action);
+        return action;
     }
 
     @Override

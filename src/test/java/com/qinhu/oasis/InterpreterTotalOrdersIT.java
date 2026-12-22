@@ -88,30 +88,40 @@ class InterpreterTotalOrdersIT {
         assertThat(totalOrders(PROFILE_A)).isEqualTo(2);
     }
 
-    @Test void approvedCancelOfCompletedOrderDecrementsWithFloorAtZero() {
+    @Test void legacyCompletedCancelApprovalDecrementsWithFloorAtZero() {
         profile(PROFILE_A, INTERP_A, 1, "0.00", 0);
         order(986204L, TOURIST, INTERP_A, 3, -2, -(2 * 24 * 60 - 120));
         order(986205L, TOURIST, INTERP_A, 3, -3, -(3 * 24 * 60 - 120));
 
-        // 仅发起申请不扣减；对方拒绝恢复已完成也不扣减
-        interpreterService.cancelOrder(986204L, TOURIST, "协商取消");
-        assertThat(orderStatus(986204L)).isEqualTo(7);
+        // 新规则：已完成订单不允许再发起取消协商，订单状态与已完成数不变
+        assertThatThrownBy(() -> interpreterService.cancelOrder(986204L, TOURIST, "协商取消"))
+                .isInstanceOf(BizException.class);
+        assertThat(orderStatus(986204L)).isEqualTo(3);
         assertThat(totalOrders(PROFILE_A)).isEqualTo(1);
+
+        // 存量已处于取消待确认（prev_status 3）的订单：对方拒绝恢复已完成也不扣减
+        markLegacyCancelPending(986204L);
+        assertThat(orderStatus(986204L)).isEqualTo(7);
         interpreterService.respondCancelRequest(986204L, INTERP_A, false);
         assertThat(orderStatus(986204L)).isEqualTo(3);
         assertThat(totalOrders(PROFILE_A)).isEqualTo(1);
 
-        // 再次申请并同意后变为已取消，扣减 1
-        interpreterService.cancelOrder(986204L, TOURIST, "协商取消");
+        // 存量订单同意取消后变为已取消，扣减 1
+        markLegacyCancelPending(986204L);
         interpreterService.respondCancelRequest(986204L, INTERP_A, true);
         assertThat(orderStatus(986204L)).isEqualTo(4);
         assertThat(totalOrders(PROFILE_A)).isZero();
 
-        // 已是 0 时继续取消另一笔已完成订单，结果保持 0 不下溢
-        interpreterService.cancelOrder(986205L, TOURIST, "协商取消");
+        // 已是 0 时继续取消另一笔存量已完成订单，结果保持 0 不下溢
+        markLegacyCancelPending(986205L);
         interpreterService.respondCancelRequest(986205L, INTERP_A, true);
         assertThat(orderStatus(986205L)).isEqualTo(4);
         assertThat(totalOrders(PROFILE_A)).isZero();
+    }
+
+    private void markLegacyCancelPending(long orderId) {
+        jdbc.update("UPDATE biz_order SET status=7, prev_status=3, cancel_request_by='user', "
+                + "cancel_request_reason='协商取消', cancel_request_time=NOW() WHERE id=?", orderId);
     }
 
     @Test void totalOrdersBreaksTieBetweenSameRatingAndReviewCount() {

@@ -167,6 +167,11 @@ public class BizCommentServiceImpl implements BizCommentService {
         BizComment existing = bizCommentMapper.selectByOrderId(req.getOrderId());
         Long lockedProfileId;
         if (existing == null) {
+            // 新建评价必须由译员确认收款，堵住不付款也能刷评；存量已有评价仍可在有效期内编辑
+            if (order.getPaidAmount() == null || order.getPaidAmount().signum() <= 0) {
+                throw new BizException(ResultCode.REVIEW_ORDER_NOT_PAID,
+                        i18nUtil.msg(ResultCode.REVIEW_ORDER_NOT_PAID));
+            }
             // 写评价前先锁译员档案行：同一译员的并发评价排队执行，并保证
             // 「档案行 → 订单/评价行」的统一加锁顺序，避免与取消协商路径互相等待
             lockedProfileId = interpreterScoreService.lockByProfileId(profile.getId());

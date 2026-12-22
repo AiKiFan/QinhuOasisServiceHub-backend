@@ -1,6 +1,7 @@
 package com.qinhu.oasis;
 
 import com.qinhu.oasis.interpreter.service.InterpreterService;
+import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
 import com.qinhu.oasis.ugc.dto.CommentVO;
 import com.qinhu.oasis.ugc.dto.CreateCommentReq;
 import com.qinhu.oasis.ugc.service.BizCommentService;
@@ -49,6 +50,7 @@ class InterpreterReviewConcurrencyIT {
     @Autowired BizCommentService service;
     @Autowired InterpreterService interpreterService;
     @Autowired PlatformTransactionManager txManager;
+    @Autowired InterpreterScoreService scoreService;
 
     private void fixture() {
         jdbc.update("INSERT INTO interpreter_profile (id,user_id,real_name,student_id,contact_phone,"
@@ -58,7 +60,7 @@ class InterpreterReviewConcurrencyIT {
         for (int i = 0; i < orderIds.length; i++) {
             jdbc.update("INSERT INTO biz_order (id,order_no,order_type,user_id,interpreter_id,"
                             + "start_time,end_time,status,total_amount,paid_amount) "
-                            + "VALUES (?, ?,1,?,?, ?,?,3,0,0)",
+                            + "VALUES (?, ?,1,?,?, ?,?,3,100,100)",
                     orderIds[i], "IT-CONC-" + i, TOURIST, INTERPRETER,
                     LocalDateTime.of(2032, 2, 1 + i, 9, 0), LocalDateTime.of(2032, 2, 1 + i, 10, 0));
         }
@@ -187,7 +189,7 @@ class InterpreterReviewConcurrencyIT {
         assertThat(service.listComments(PROFILE, 5, 1, 10).getTotal()).isEqualTo(2);
     }
 
-    @Test void completedOrderCancelRequestSerializesWithNewReview() throws Exception {
+    @Test void legacyCompletedCancelPendingSerializesWithNewReview() throws Exception {
         fixture();
         // 预置一条已完成订单的评价：5 分
         service.createComment(req(ORDER_A, 5), TOURIST);
@@ -200,11 +202,14 @@ class InterpreterReviewConcurrencyIT {
         AtomicReference<CommentVO> reviewResult = new AtomicReference<>();
         AtomicReference<Throwable> reviewError = new AtomicReference<>();
 
-        // 事务一：对已完成订单发起取消协商（评价转为不公开，重算后 0 条 0.00），提交前停住并持有档案行锁
+        // 事务一：模拟存量已完成订单转为取消待确认（评价转为不公开，重算后 0 条 0.00），提交前停住并持有档案行锁
         Thread t1 = new Thread(() -> {
             try {
                 tx.executeWithoutResult(status -> {
-                    interpreterService.cancelOrder(ORDER_A, TOURIST, "协商取消");
+                    Long profileId = scoreService.lockByInterpreterUserId(INTERPRETER);
+                    jdbc.update("UPDATE biz_order SET status=7, prev_status=3, cancel_request_by='user', "
+                            + "cancel_request_time=NOW() WHERE id=?", ORDER_A);
+                    scoreService.recalculateLocked(profileId);
                     written.countDown();
                     await(release);
                 });

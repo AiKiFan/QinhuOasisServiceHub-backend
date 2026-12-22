@@ -124,18 +124,18 @@
             update_time = NOW()
         WHERE id = #{id} AND order_type = 1 AND deleted = 0
           AND status = #{expectedStatus}
-          AND (status = 0 OR (status = 1 AND create_time &gt;= DATE_SUB(NOW(), INTERVAL 6 HOUR)))
+          AND (status = 0 OR (status = 1 AND start_time &gt;= DATE_ADD(NOW(), INTERVAL 12 HOUR)))
     </update>
 
-    <!-- 超时或服务中/已完成：保留原状态，等待另一方确认 -->
+    <!-- 服务中或距开始不足 12 小时：保留原状态，等待另一方确认 -->
     <update id="requestCancelConditionally">
         UPDATE biz_order
         SET prev_status = status, status = 7,
             cancel_request_by = #{requestedBy}, cancel_request_reason = #{reason},
             cancel_request_time = NOW(), update_time = NOW()
         WHERE id = #{id} AND order_type = 1 AND deleted = 0
-          AND status = #{expectedStatus} AND status IN (1, 2, 3)
-          AND (status != 1 OR create_time &lt; DATE_SUB(NOW(), INTERVAL 6 HOUR))
+          AND status = #{expectedStatus} AND status IN (1, 2)
+          AND (status != 1 OR start_time &lt; DATE_ADD(NOW(), INTERVAL 12 HOUR))
     </update>
 
     <update id="respondCancelRequestConditionally">

@@ -23,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Map;
+
 /**
  * 翻译服务订单 REST 接口控制器（均需登录）
  *
@@ -78,11 +80,11 @@ public class InterpreterOrderController {
      * @return 操作结果
      */
     @PostMapping("/{id}/cancel")
-    public Result<Void> cancelOrder(@PathVariable Long id, @Valid @RequestBody(required = false) CancelOrderReq req) {
+    public Result<Map<String, String>> cancelOrder(@PathVariable Long id, @Valid @RequestBody(required = false) CancelOrderReq req) {
         Long userId = requireLogin();
         String reason = req != null ? req.getReason() : null;
-        interpreterService.cancelOrder(id, userId, reason);
-        return Result.ok(null);
+        String action = interpreterService.cancelOrder(id, userId, reason);
+        return Result.ok(Map.of("action", action));
     }
 
     /**

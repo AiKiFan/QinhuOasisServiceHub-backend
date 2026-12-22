@@ -65,8 +65,9 @@ public interface InterpreterService {
      * @param orderId 订单 ID
      * @param userId  操作人用户 ID
      * @param reason  取消理由（可选）
+     * @return 实际动作：`cancelled` 直接取消 / `cancelRequested` 已发起取消申请
      */
-    void cancelOrder(Long orderId, Long userId, String reason);
+    String cancelOrder(Long orderId, Long userId, String reason);
 
     /** 对方同意或拒绝取消申请；仅挂起订单的另一方可操作。 */
     void respondCancelRequest(Long orderId, Long userId, boolean approve);

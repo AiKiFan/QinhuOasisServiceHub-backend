@@ -1,8 +1,10 @@
 package com.qinhu.oasis;
 
 import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import com.qinhu.oasis.interpreter.service.InterpreterService;
+import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
 import com.qinhu.oasis.ugc.dto.CommentVO;
 import com.qinhu.oasis.ugc.dto.CreateCommentReq;
 import com.qinhu.oasis.ugc.service.BizCommentService;
@@ -12,6 +14,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -38,6 +42,18 @@ class InterpreterReviewIT {
     @Autowired BizCommentService service;
     @Autowired InterpreterOrderMapper orders;
     @Autowired InterpreterService interpreterService;
+    @Autowired InterpreterScoreService scoreService;
+    @Autowired PlatformTransactionManager txManager;
+
+    /** 模拟存量已处于取消待确认（prev_status=3）的订单，并按生产加锁顺序重算评分。 */
+    private void legacyCompletedCancelRequest(long orderId) {
+        new TransactionTemplate(txManager).executeWithoutResult(status -> {
+            Long profileId = scoreService.lockByInterpreterUserId(INTERPRETER);
+            jdbc.update("UPDATE biz_order SET status=7, prev_status=3, cancel_request_by='user', "
+                    + "cancel_request_time=NOW() WHERE id=?", orderId);
+            scoreService.recalculateLocked(profileId);
+        });
+    }
 
     private void fixture() {
         jdbc.update("INSERT INTO interpreter_profile (id,user_id,real_name,student_id,contact_phone,"
@@ -46,7 +62,7 @@ class InterpreterReviewIT {
         for (int i = 0; i < 2; i++) {
             jdbc.update("INSERT INTO biz_order (id,order_no,order_type,user_id,interpreter_id,"
                     + "start_time,end_time,status,total_amount,paid_amount) "
-                    + "VALUES (?, ?,1,?,?, ?,?,3,0,0)",
+                    + "VALUES (?, ?,1,?,?, ?,?,3,100,100)",
                     998841L + i, "IT-REVIEW-" + i, TOURIST, INTERPRETER,
                     LocalDateTime.of(2032,1,1 + i,9,0), LocalDateTime.of(2032,1,1 + i,10,0));
         }
@@ -94,6 +110,31 @@ class InterpreterReviewIT {
         assertThatThrownBy(() -> service.createComment(req(998842L, 5), TOURIST)).isInstanceOf(BizException.class);
     }
 
+    @Test void unpaidOrderCannotBeReviewedUntilInterpreterConfirmsPayment() {
+        fixture();
+        jdbc.update("UPDATE biz_order SET paid_amount=0 WHERE id=998841");
+        assertThatThrownBy(() -> service.createComment(req(998841L, 5), TOURIST))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.REVIEW_ORDER_NOT_PAID);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_comment WHERE order_id=998841", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
+                .isZero();
+
+        // 译员确认收款后游客可正常评价
+        interpreterService.confirmPaymentReceived(998841L, INTERPRETER);
+        assertThat(jdbc.queryForObject("SELECT paid_amount FROM biz_order WHERE id=998841", BigDecimal.class))
+                .isPositive();
+        CommentVO review = service.createComment(req(998841L, 5), TOURIST);
+        assertThat(review.getOrderId()).isEqualTo(998841L);
+
+        // 历史已有评价不受新前置条件影响，有效期内仍可编辑
+        jdbc.update("UPDATE biz_order SET paid_amount=0 WHERE id=998841");
+        service.createComment(req(998841L, 4), TOURIST);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("4.00");
+    }
+
     @Test void cancelAfterReviewExcludesHistoryFromPublicScoreButPreservesRows() {
         fixture();
         CommentVO first = service.createComment(req(998841L, 5), TOURIST);
@@ -102,7 +143,7 @@ class InterpreterReviewIT {
                 .isEqualByComparingTo("4.00");
         assertThat(service.listComments(PROFILE,5,1,10).getTotal()).isEqualTo(2);
 
-        interpreterService.cancelOrder(998841L, TOURIST, "行程变更"); // 已完成订单只生成申请，不终结
+        legacyCompletedCancelRequest(998841L); // 模拟存量已完成订单已进入取消待确认
         assertThat(orders.selectById(998841L).getStatus()).isEqualTo(7);
         assertThat(service.listComments(PROFILE,5,1,10).getTotal()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
@@ -116,7 +157,7 @@ class InterpreterReviewIT {
         assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
                 .isEqualByComparingTo("4.00");
 
-        interpreterService.cancelOrder(998841L, TOURIST, "行程变更");
+        legacyCompletedCancelRequest(998841L);
         interpreterService.respondCancelRequest(998841L, INTERPRETER, true); // 同意后永久取消
         assertThat(orders.selectById(998841L).getStatus()).isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_comment WHERE id IN (?,?)", Integer.class,
@@ -131,7 +172,7 @@ class InterpreterReviewIT {
     @Test void withdrawnRequestRestoresPublicReviewAndScore() {
         fixture();
         CommentVO review = service.createComment(req(998841L, 4), TOURIST);
-        interpreterService.cancelOrder(998841L, TOURIST, "待确认");
+        legacyCompletedCancelRequest(998841L);
         assertThat(service.listComments(PROFILE, 5, 1, 10).getTotal()).isZero();
         assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
                 .isZero();

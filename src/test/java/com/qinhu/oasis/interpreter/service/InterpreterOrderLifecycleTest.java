@@ -71,11 +71,11 @@ class InterpreterOrderLifecycleTest {
         assertThatThrownBy(() -> service.acceptOrder(ORDER, INTERPRETER)).isInstanceOf(BizException.class);
     }
 
-    @Test void directCancellationOnlyWithinSixHoursWhenAccepted() {
-        BizOrder recent = order(OrderStatus.ACCEPTED, LocalDateTime.now().minusHours(1));
-        when(orderMapper.selectById(ORDER)).thenReturn(recent);
+    @Test void directCancellationWhenStartAtLeastTwelveHoursAway() {
+        BizOrder upcoming = order(OrderStatus.ACCEPTED, LocalDateTime.now().minusHours(1));
+        when(orderMapper.selectById(ORDER)).thenReturn(upcoming);
         when(orderMapper.cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString(), anyInt())).thenReturn(1);
-        service.cancelOrder(ORDER, TOURIST, "reason");
+        assertThat(service.cancelOrder(ORDER, TOURIST, "reason")).isEqualTo("cancelled");
         verify(orderMapper).cancelOrderConditionally(ORDER, OrderStatus.CANCELLED, "user", "reason", OrderStatus.ACCEPTED);
         verify(orderMapper, never()).requestCancelConditionally(anyLong(), anyInt(), anyString(), any());
         // 待服务订单直接取消不改动评分口径，但仍先锁档案行（统一加锁顺序），且不重算评分
@@ -85,9 +85,12 @@ class InterpreterOrderLifecycleTest {
 
     @Test void lateCancellationRequiresAgreementAndOnlyCounterpartyCanRespond() {
         BizOrder old = order(OrderStatus.ACCEPTED, LocalDateTime.now().minusHours(7));
+        old.setStartTime(LocalDateTime.now().plusHours(6));
         when(orderMapper.selectById(ORDER)).thenReturn(old);
+        // SQL 条件未命中直接取消（距开始不足 12 小时）时才转为发起取消申请
+        when(orderMapper.cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString(), anyInt())).thenReturn(0);
         when(orderMapper.requestCancelConditionally(anyLong(), anyInt(), anyString(), any())).thenReturn(1);
-        service.cancelOrder(ORDER, TOURIST, "reason");
+        assertThat(service.cancelOrder(ORDER, TOURIST, "reason")).isEqualTo("cancelRequested");
         verify(orderMapper).requestCancelConditionally(ORDER, OrderStatus.ACCEPTED, "user", "reason");
         old.setStatus(OrderStatus.CANCEL_PENDING);
         old.setPrevStatus(OrderStatus.ACCEPTED);
@@ -104,21 +107,22 @@ class InterpreterOrderLifecycleTest {
         verify(scoreService, never()).recalculateLocked(anyLong());
     }
 
-    @Test void completedOrderCancelLifecycleLocksProfileBeforeOrderUpdateAndRecalculatesScore() {
+    @Test void completedOrderCannotInitiateCancellationButLegacyRequestStillProcessed() {
         BizOrder completed = order(OrderStatus.COMPLETED, LocalDateTime.now().minusDays(2));
         when(orderMapper.selectById(ORDER)).thenReturn(completed);
-        when(orderMapper.requestCancelConditionally(anyLong(), anyInt(), anyString(), any())).thenReturn(1);
+
+        // 新规则：已完成订单拒绝发起取消/协商，不改订单、不改评分
+        assertThatThrownBy(() -> service.cancelOrder(ORDER, TOURIST, "reason"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.ORDER_STATUS_INVALID);
+        verify(orderMapper, never()).cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString(), anyInt());
+        verify(orderMapper, never()).requestCancelConditionally(anyLong(), anyInt(), anyString(), any());
+        verify(scoreService, never()).recalculateLocked(anyLong());
+
+        // 存量已处于取消待确认（prev_status=3）的订单：对方拒绝与申请人撤回仍继续用当前读重算评分
         when(orderMapper.respondCancelRequestConditionally(anyLong(), anyString(), anyBoolean())).thenReturn(1);
         when(orderMapper.withdrawCancelRequestConditionally(anyLong(), anyString())).thenReturn(1);
-
-        // 发起取消申请：先锁档案行 → 订单转取消待确认 → 重算评分（评价改为不公开）
-        service.cancelOrder(ORDER, TOURIST, "reason");
-        org.mockito.InOrder cancelOrder = inOrder(scoreService, orderMapper);
-        cancelOrder.verify(scoreService).lockByInterpreterUserId(INTERPRETER);
-        cancelOrder.verify(orderMapper).requestCancelConditionally(ORDER, OrderStatus.COMPLETED, "user", "reason");
-        cancelOrder.verify(scoreService).recalculateLocked(PROFILE_ID);
-
-        // 对方拒绝：先锁档案行 → 恢复已完成 → 重算评分（评价重新计入）
         completed.setStatus(OrderStatus.CANCEL_PENDING);
         completed.setPrevStatus(OrderStatus.COMPLETED);
         completed.setCancelRequestBy("user");
@@ -128,13 +132,22 @@ class InterpreterOrderLifecycleTest {
         respond.verify(orderMapper).respondCancelRequestConditionally(ORDER, "user", false);
         respond.verify(scoreService).recalculateLocked(PROFILE_ID);
 
-        // 申请人撤回：先锁档案行 → 恢复已完成 → 重算评分
         service.withdrawCancelRequest(ORDER, TOURIST);
         org.mockito.InOrder withdraw = inOrder(scoreService, orderMapper);
         withdraw.verify(scoreService).lockByInterpreterUserId(INTERPRETER);
         withdraw.verify(orderMapper).withdrawCancelRequestConditionally(ORDER, "user");
         withdraw.verify(scoreService).recalculateLocked(PROFILE_ID);
-        verify(scoreService, times(3)).recalculateLocked(PROFILE_ID);
+        verify(scoreService, times(2)).recalculateLocked(PROFILE_ID);
+    }
+
+    @Test void inProgressCancellationAlwaysRequestsAgreementWithoutDirectCancelAttempt() {
+        BizOrder started = order(OrderStatus.IN_PROGRESS, LocalDateTime.now().minusHours(1));
+        when(orderMapper.selectById(ORDER)).thenReturn(started);
+        when(orderMapper.requestCancelConditionally(anyLong(), anyInt(), anyString(), any())).thenReturn(1);
+        assertThat(service.cancelOrder(ORDER, INTERPRETER, "reason")).isEqualTo("cancelRequested");
+        verify(orderMapper, never()).cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString(), anyInt());
+        verify(orderMapper).requestCancelConditionally(ORDER, OrderStatus.IN_PROGRESS, "interpreter", "reason");
+        verify(scoreService, never()).recalculateLocked(anyLong());
     }
 
     @Test void receivedOrdersRequireApprovedOrPausedInterpreterProfile() {
@@ -212,12 +225,16 @@ class InterpreterOrderLifecycleTest {
         verify(profileMapper, times(1)).incrementTotalOrders(anyLong(), anyInt());
     }
 
-    @Test void cancelRequestOnCompletedOrderDoesNotChangeTotalOrdersBeforeApproval() {
+    @Test void completedOrderCancelRequestRejectedWithoutChangingTotalOrders() {
         BizOrder completed = order(OrderStatus.COMPLETED, LocalDateTime.now().minusDays(2));
         when(orderMapper.selectById(ORDER)).thenReturn(completed);
         when(orderMapper.requestCancelConditionally(anyLong(), anyInt(), anyString(), any())).thenReturn(1);
-        service.cancelOrder(ORDER, TOURIST, "reason");
+        assertThatThrownBy(() -> service.cancelOrder(ORDER, TOURIST, "reason"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.ORDER_STATUS_INVALID);
         verify(profileMapper, never()).incrementTotalOrders(anyLong(), anyInt());
+        verify(orderMapper, never()).requestCancelConditionally(anyLong(), anyInt(), anyString(), any());
     }
 
     @Test void scheduledTransitionsHaveSeparateStatusPredicates() {

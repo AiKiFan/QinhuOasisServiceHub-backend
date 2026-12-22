@@ -26,6 +26,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -55,6 +56,7 @@ class InterpreterReviewServiceTest {
         BizOrder order = new BizOrder();
         order.setId(orderId); order.setOrderType(1); order.setUserId(user);
         order.setInterpreterId(interpreter); order.setStatus(OrderStatus.COMPLETED);
+        order.setPaidAmount(new BigDecimal("100.00"));
         when(orders.selectById(orderId)).thenReturn(order);
         when(orders.markCommentedConditionally(orderId)).thenReturn(1);
         when(scoreService.lockByProfileId(profileId)).thenReturn(profileId);
@@ -79,6 +81,42 @@ class InterpreterReviewServiceTest {
         order.setInterpreterId(99L);
         assertThatThrownBy(() -> service.createComment(req, user)).isInstanceOf(BizException.class);
         verify(comments, never()).insert(any());
+    }
+
+    @Test void newReviewRequiresInterpreterConfirmedPayment() {
+        BizOrder order = orders.selectById(orderId);
+        order.setPaidAmount(null);
+        assertThatThrownBy(() -> service.createComment(request(), user))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.REVIEW_ORDER_NOT_PAID);
+        order.setPaidAmount(BigDecimal.ZERO);
+        assertThatThrownBy(() -> service.createComment(request(), user))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.REVIEW_ORDER_NOT_PAID);
+        verify(scoreService, never()).lockByProfileId(anyLong());
+        verify(orders, never()).markCommentedConditionally(anyLong());
+        verify(comments, never()).insert(any());
+
+        // 译员确认收款后即可正常评价
+        order.setPaidAmount(BigDecimal.ONE);
+        service.createComment(request(), user);
+        verify(comments).insert(any());
+    }
+
+    @Test void legacyExistingReviewStillEditableWhenPaymentNotRecorded() {
+        BizOrder order = orders.selectById(orderId);
+        order.setPaidAmount(BigDecimal.ZERO);
+        BizComment existing = new BizComment();
+        existing.setId(77L); existing.setOrderId(orderId); existing.setUserId(user);
+        existing.setTargetId(profileId); existing.setTargetType(5);
+        existing.setCreateTime(LocalDateTime.now().minusDays(1));
+        when(comments.selectByOrderId(orderId)).thenReturn(existing);
+        when(comments.updateById(any())).thenReturn(1);
+        service.createComment(request(), user);
+        verify(comments).updateById(any());
+        verify(orders, never()).markCommentedConditionally(anyLong());
     }
 
     @Test void oldTargetTypeAndFreeReviewAreRejected() {

@@ -46,7 +46,10 @@ class InterpreterOrderLifecycleIT {
         long start = add("start", 1, 1, -1, 1);
         long complete = add("complete", 1, 1, -2, -1);
         long parked = add("parked", 3, 7, -2, -1);
-        assertThat(mapper.requestCancelConditionally(parked, 3, "user", "plan changed")).isEqualTo(1);
+        // 已完成订单已不允许新发起取消协商；此处模拟切换前已存在的存量取消待确认订单
+        jdbc.update("UPDATE biz_order SET status=7, prev_status=3, cancel_request_by='user', "
+                + "cancel_request_time=NOW() WHERE id=?", parked);
+        assertThat(mapper.requestCancelConditionally(parked, 3, "user", "plan changed")).isZero();
         assertThat(status(parked)).isEqualTo(OrderStatus.CANCEL_PENDING);
         assertThat(mapper.autoCancelStalePendingOrders(24)).isGreaterThanOrEqualTo(2);
         assertThat(mapper.autoStartDueOrders()).isGreaterThanOrEqualTo(1);
@@ -75,11 +78,23 @@ class InterpreterOrderLifecycleIT {
 
     @Test
     @Sql(statements = "DELETE FROM biz_order WHERE order_no LIKE 'IT-LIFE-%'")
-    void sixHourBoundaryRequestAndWithdrawPreserveBookingSlot() {
-        long recent = add("recent", 1, 1, 10, 12);
+    void twelveHourBoundaryRequestAndWithdrawPreserveBookingSlot() {
+        long far = add("far", 1, 1, 13, 15);
+        long near = add("near", 1, 1, 6, 8);
         long old = add("old", 2, 7, 11, 13);
-        assertThat(mapper.requestCancelConditionally(recent, 1, "user", "x")).isZero();
-        assertThat(mapper.cancelOrderConditionally(recent, 4, "user", "x", 1)).isEqualTo(1);
+        long done = add("done", 3, 7, -3, -2);
+        // 已完成订单不再允许发起取消协商
+        assertThat(mapper.requestCancelConditionally(done, 3, "user", "x")).isZero();
+        assertThat(status(done)).isEqualTo(OrderStatus.COMPLETED);
+        // 待服务：距开始不少于 12 小时可直接取消，进入 12 小时内只能发起协商
+        assertThat(mapper.requestCancelConditionally(far, 1, "user", "x")).isZero();
+        assertThat(mapper.cancelOrderConditionally(far, 4, "user", "x", 1)).isEqualTo(1);
+        assertThat(mapper.cancelOrderConditionally(near, 4, "user", "x", 1)).isZero();
+        assertThat(mapper.requestCancelConditionally(near, 1, "user", "near")).isEqualTo(1);
+        assertThat(status(near)).isEqualTo(OrderStatus.CANCEL_PENDING);
+        assertThat(mapper.withdrawCancelRequestConditionally(near, "user")).isEqualTo(1);
+        assertThat(status(near)).isEqualTo(OrderStatus.ACCEPTED);
+        // 服务中订单无论距开始多久都只能协商
         assertThat(mapper.cancelOrderConditionally(old, 4, "user", "x", 2)).isZero();
         assertThat(mapper.requestCancelConditionally(old, 2, "user", "late")).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT active_flag FROM biz_order WHERE id=?", Integer.class, old)).isEqualTo(1);
