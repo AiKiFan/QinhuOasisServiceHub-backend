@@ -49,6 +49,13 @@ public enum ResultCode {
  ORDER_NOT_EXIST(3001, "order.not.exist"),
  ORDER_STATUS_INVALID(3002, "order.status.invalid"),
  ORDER_ALREADY_COMMENTED(3003, "order.already.commented"),
+ REVIEW_ORDER_NOT_COMPLETED(3004, "review.order.not.completed"),
+ REVIEW_EDIT_EXPIRED(3005, "review.edit.expired"),
+ REVIEW_ORDER_REQUIRED(3006, "review.order.required"),
+ REVIEW_USE_PROFILE(3007, "review.use.profile"),
+ REVIEW_INTERPRETER_REPLY_ONLY(3008, "review.interpreter.reply.only"),
+ REVIEW_REPLY_LIMITED(3009, "review.reply.limited"),
+    REVIEW_ORDER_NOT_PAID(3010, "review.order.not.paid"),
 
  // 车位域
  PARKING_STOCK_EMPTY(4001, "parking.stock.empty"),

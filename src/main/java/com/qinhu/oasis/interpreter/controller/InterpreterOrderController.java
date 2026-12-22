@@ -10,6 +10,7 @@ import com.qinhu.oasis.common.security.LoginUser;
 import com.qinhu.oasis.interpreter.dto.BookInterpreterReq;
 import com.qinhu.oasis.interpreter.dto.CancelOrderReq;
 import com.qinhu.oasis.interpreter.dto.InterpreterOrderVO;
+import com.qinhu.oasis.interpreter.dto.RespondCancelRequestReq;
 import com.qinhu.oasis.interpreter.service.InterpreterService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
 
 /**
  * 翻译服务订单 REST 接口控制器（均需登录）
@@ -77,11 +80,11 @@ public class InterpreterOrderController {
      * @return 操作结果
      */
     @PostMapping("/{id}/cancel")
-    public Result<Void> cancelOrder(@PathVariable Long id, @RequestBody(required = false) CancelOrderReq req) {
+    public Result<Map<String, String>> cancelOrder(@PathVariable Long id, @Valid @RequestBody(required = false) CancelOrderReq req) {
         Long userId = requireLogin();
         String reason = req != null ? req.getReason() : null;
-        interpreterService.cancelOrder(id, userId, reason);
-        return Result.ok(null);
+        String action = interpreterService.cancelOrder(id, userId, reason);
+        return Result.ok(Map.of("action", action));
     }
 
     /**
@@ -91,6 +94,19 @@ public class InterpreterOrderController {
      * @param size 每页条数，默认10
      * @return 分页结果
      */
+    @PostMapping("/{id}/cancel-request/respond")
+    public Result<Void> respondCancelRequest(@PathVariable Long id,
+                                             @Valid @RequestBody RespondCancelRequestReq req) {
+        interpreterService.respondCancelRequest(id, requireLogin(), req.getApprove());
+        return Result.ok(null);
+    }
+
+    @PostMapping("/{id}/cancel-request/withdraw")
+    public Result<Void> withdrawCancelRequest(@PathVariable Long id) {
+        interpreterService.withdrawCancelRequest(id, requireLogin());
+        return Result.ok(null);
+    }
+
     @GetMapping("/mine")
     public Result<PageResult<InterpreterOrderVO>> listMyOrders(
             @RequestParam(defaultValue = "1") int page,
@@ -100,7 +116,7 @@ public class InterpreterOrderController {
     }
 
     /**
-     * 译员查看收到的订单列表（需登录，译员角色）
+     * 译员查看收到的订单列表（需登录，且当前用户存在已通过或暂停接单的译员档案；按本人译员用户 ID 查询）
      *
      * @param status 状态筛选（不传则查全部）
      * @param page   页码，默认1
@@ -124,7 +140,7 @@ public class InterpreterOrderController {
      * @return 操作结果
      */
     @PostMapping("/{id}/reject")
-    public Result<Void> rejectOrder(@PathVariable Long id, @RequestBody(required = false) CancelOrderReq req) {
+    public Result<Void> rejectOrder(@PathVariable Long id, @Valid @RequestBody(required = false) CancelOrderReq req) {
         Long userId = requireLogin();
         String reason = req != null ? req.getReason() : null;
         interpreterService.rejectOrder(id, userId, reason);
@@ -132,7 +148,7 @@ public class InterpreterOrderController {
     }
 
     /**
-     * 译员完成服务（需登录，且必须是该订单指定的译员）
+     * 游客确认完成或译员完成服务（需登录，且必须是订单双方之一）
      *
      * @param id 订单 ID
      * @return 操作结果

@@ -80,5 +80,39 @@ public interface BizCommentMapper {
 
     BizComment selectPostCommentById(@Param("id") Long id);
 
+    /** 按订单查询唯一的一级译员评价（包括已删除项，防止复用订单重新刷评）。 */
+    BizComment selectByOrderId(@Param("orderId") Long orderId);
+
+    BizComment selectCommentById(@Param("id") Long id, @Param("targetType") int targetType);
+
+    /**
+     * 按 ID 查询有效评论并对该行加排他锁，用于译员回复前串行化同一评价的回复写入
+     *
+     * @param id         评论 ID
+     * @param targetType 目标类型
+     * @return 评论实体，不存在或无效时返回 null
+     */
+    BizComment selectCommentByIdForUpdate(@Param("id") Long id, @Param("targetType") int targetType);
+
+    /**
+     * 统计某条一级评价下仍有效的译员回复条数
+     *
+     * @param parentId 一级评价 ID
+     * @return 有效回复条数
+     */
+    int countInterpreterReplies(@Param("parentId") Long parentId);
+
+    /**
+     * 当前读：取出译员全部有效一级评价的评分（锁定读，加共享锁），用于评分重算
+     * <p>只统计订单仍为已完成、归属合法、未删除、状态正常且评分 1~5 的一级评价；
+     * 锁定读不受可重复读事务旧快照影响，总能读到最新已提交数据。</p>
+     *
+     * @param targetId   译员档案 ID
+     * @param targetType 目标类型（固定为 5）
+     * @return 有效评分列表（按评论 ID 升序）
+     */
+    List<Integer> selectValidRatingListForUpdate(@Param("targetId") Long targetId,
+                                                 @Param("targetType") int targetType);
+
     List<CommentVO> selectRepliesByRootIds(@Param("rootIds") List<Long> rootIds);
 }

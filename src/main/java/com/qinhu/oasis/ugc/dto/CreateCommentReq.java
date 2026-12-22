@@ -22,7 +22,7 @@ public class CreateCommentReq {
     @NotNull(message = "{validation.targetId.notNull}")
     private Long targetId;
 
-    /** 目标类型：1-餐厅 2-攻略 3-译员订单 4-车位订单 */
+    /** 目标类型：1-餐厅 2-攻略 3-旧译员订单(只读) 4-车位订单 5-译员档案 */
     @NotNull(message = "{validation.targetType.notNull}")
     private Integer targetType;
 
@@ -45,6 +45,9 @@ public class CreateCommentReq {
     /** 被回复用户 ID */
     private Long replyToUserId;
 
-    /** 关联订单 ID（对服务/车位评价时必填） */
+    /**
+     * 关联订单 ID：仅译员评价（targetType=5 且 parentId 为空）必填，用于绑定已完成订单；
+     * 餐厅/攻略/车位等其他评论类型即使传入也会被忽略（不落库），避免占用唯一索引 order_id。
+     */
     private Long orderId;
 }

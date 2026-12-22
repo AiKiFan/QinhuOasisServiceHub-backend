@@ -32,6 +32,15 @@ public interface InterpreterOrderMapper {
     BizOrder selectById(Long id);
 
     /**
+     * 按订单 ID 查询完整 VO（含 profileId、isCommented、reviewCreateTime 等），用于订单详情
+     * <p>直接按主键单条查询，不受列表分页窗口（如最近 100 单）限制。</p>
+     *
+     * @param orderId 订单 ID
+     * @return 订单 VO，不存在或非译员订单时返回 null
+     */
+    InterpreterOrderVO selectVOById(@Param("orderId") Long orderId);
+
+    /**
      * 分页查询用户（游客侧）翻译服务订单列表
      *
      * @param userId 游客用户 ID
@@ -71,8 +80,17 @@ public interface InterpreterOrderMapper {
      */
     long countByInterpreterId(@Param("interpreterId") Long interpreterId);
 
+    /** 在数据库中按状态筛选后再分页，避免只过滤当前页导致结果遗漏。 */
+    List<InterpreterOrderVO> selectByInterpreterIdAndStatus(@Param("interpreterId") Long interpreterId,
+                                                             @Param("status") Integer status,
+                                                             @Param("offset") int offset,
+                                                             @Param("size") int size);
+
+    long countByInterpreterIdAndStatus(@Param("interpreterId") Long interpreterId,
+                                       @Param("status") Integer status);
+
     /**
-     * 统计译员名下未完成的翻译订单数（待接单/已接单/进行中）
+     * 统计译员名下未完成的翻译订单数（待接单/待服务/服务中/取消待确认）
      *
      * @param interpreterId 译员用户 ID
      * @return 未完成订单总数
@@ -125,12 +143,41 @@ public interface InterpreterOrderMapper {
      * @param status         目标状态（OrderStatus.CANCELLED）
      * @param cancelledBy    取消方标识：user / interpreter
      * @param cancelReason   取消原因
+     * @param expectedStatus 取消时的原状态（0 或 1）
      * @return 受影响行数，0 表示订单状态已被并发请求改变
      */
     int cancelOrderConditionally(@Param("id") Long id,
                                  @Param("status") Integer status,
                                  @Param("cancelledBy") String cancelledBy,
-                                 @Param("cancelReason") String cancelReason);
+                                 @Param("cancelReason") String cancelReason,
+                                 @Param("expectedStatus") Integer expectedStatus);
+
+    int requestCancelConditionally(@Param("id") Long id,
+                                   @Param("expectedStatus") Integer expectedStatus,
+                                   @Param("requestedBy") String requestedBy,
+                                   @Param("reason") String reason);
+
+    int respondCancelRequestConditionally(@Param("id") Long id,
+                                          @Param("requestedBy") String requestedBy,
+                                          @Param("approve") boolean approve);
+
+    int withdrawCancelRequestConditionally(@Param("id") Long id,
+                                           @Param("requestedBy") String requestedBy);
+
+    int autoCancelStalePendingOrders(@Param("timeoutHours") int timeoutHours);
+    int autoStartDueOrders();
+
+    /**
+     * 查询已到期、应由定时任务自动完成的译员订单（仅返回主键与译员用户 ID）
+     * <p>定时自动完成需逐单条件更新并按成功笔数累加译员的 {@code total_orders}，
+     * 因此先查出候选订单，再由服务层逐单执行条件完成。</p>
+     *
+     * @return 待自动完成的订单列表（status 为 1/2 且已过 end_time）
+     */
+    List<BizOrder> selectAutoCompletableOrders();
+
+    /** 只允许已完成且尚未评价的译员订单被标记；并发时仅一次成功。 */
+    int markCommentedConditionally(@Param("id") Long id);
 
     /**
      * 条件完成：仅当订单仍处于已接单(1)或进行中(2)时才允许完成

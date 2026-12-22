@@ -42,18 +42,26 @@ public class InterpreterOrderVO {
     private BigDecimal paidAmount;
     /** 订单状态（参见 OrderStatus） */
     private Integer status;
+    /** 取消申请前状态，仅在挂起时返回 */
+    private Integer prevStatus;
     private String remark;
     /** 订单联系电话（游客预约时填写，区别于 userPhone） */
     private String orderPhone;
     private String cancelReason;
-    /** 取消方：user=游客 interpreter=译员 */
+    /** 取消方：user=游客 interpreter=译员 system=超时 */
     private String cancelledBy;
+    private String cancelRequestBy;
+    private String cancelRequestReason;
+    private LocalDateTime cancelRequestTime;
     /** 是否已评价：0=否 1=是 */
     private Integer isCommented;
+    /** 评价提交时间，由服务层计算是否仍在七天修改期内。 */
+    private LocalDateTime reviewCreateTime;
+    private Boolean reviewEditable;
     private LocalDateTime createTime;
 
     /**
-     * 译员联系方式（仅订单状态 >= ACCEPTED 时下发，用于线下转账）
+     * 译员联系方式（仅状态 1/2/3 且订单双方可见，用于线下转账）
      *
      * <p>待接单(status=0)时保持为 null：译员尚未答应接单，此时下发只会
      * 促成绕开平台的私下联系。仅订单双方可见。</p>

@@ -6,6 +6,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
+import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
 import com.qinhu.oasis.interpreter.service.impl.InterpreterServiceImpl;
 import com.qinhu.oasis.sys.mapper.SysUserMapper;
 import com.qinhu.oasis.tourism.entity.BizOrder;
@@ -50,6 +51,8 @@ class InterpreterOrderStatusConcurrencyTest {
 
     @Mock
     private InterpreterProfileMapper profileMapper;
+    @Mock
+    private InterpreterScoreService scoreService;
     @Mock
     private InterpreterOrderMapper orderMapper;
     @Mock
@@ -128,7 +131,7 @@ class InterpreterOrderStatusConcurrencyTest {
     @DisplayName("并发取消兜底：条件更新影响行数为 0 时抛异常（防已接单订单被取消）")
     void shouldRejectWhenConditionalCancelAffectsNoRow() {
         when(orderMapper.selectById(ORDER_ID)).thenReturn(pendingOrder());
-        when(orderMapper.cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString())).thenReturn(0);
+        when(orderMapper.cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString(), anyInt())).thenReturn(0);
 
         assertThatThrownBy(() -> interpreterService.cancelOrder(ORDER_ID, TOURIST_USER_ID, CANCEL_REASON))
                 .isInstanceOf(BizException.class)
@@ -140,12 +143,12 @@ class InterpreterOrderStatusConcurrencyTest {
     @DisplayName("正常取消：条件更新影响行数为 1 时成功")
     void shouldCancelWhenConditionalUpdateSucceeds() {
         when(orderMapper.selectById(ORDER_ID)).thenReturn(pendingOrder());
-        when(orderMapper.cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString())).thenReturn(1);
+        when(orderMapper.cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString(), anyInt())).thenReturn(1);
 
         interpreterService.cancelOrder(ORDER_ID, TOURIST_USER_ID, CANCEL_REASON);
 
         verify(orderMapper).cancelOrderConditionally(
-                ORDER_ID, OrderStatus.CANCELLED, "user", CANCEL_REASON);
+                ORDER_ID, OrderStatus.CANCELLED, "user", CANCEL_REASON, OrderStatus.PENDING);
     }
 
     @Test
@@ -158,6 +161,6 @@ class InterpreterOrderStatusConcurrencyTest {
                 .extracting(e -> ((BizException) e).getResultCode())
                 .isEqualTo(ResultCode.FORBIDDEN);
 
-        verify(orderMapper, never()).cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString());
+        verify(orderMapper, never()).cancelOrderConditionally(anyLong(), anyInt(), anyString(), anyString(), anyInt());
     }
 }

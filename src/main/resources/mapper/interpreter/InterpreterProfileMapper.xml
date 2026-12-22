@@ -30,12 +30,12 @@
                p.real_name, p.student_id, p.school,
                p.english_level, p.introduction, p.introduction_en,
                p.service_types, p.hourly_rate,
-               p.rating, p.total_orders, p.status,
+               p.rating, p.review_count, p.total_orders, p.status,
                p.create_time
         FROM interpreter_profile p
         LEFT JOIN sys_user u ON p.user_id = u.id
         WHERE p.status = 1
-        ORDER BY p.rating DESC, p.total_orders DESC
+        ORDER BY (p.review_count &gt; 0) DESC, p.rating DESC, p.total_orders DESC
         LIMIT #{offset}, #{size}
     </select>
 
@@ -51,7 +51,7 @@
                p.english_level, p.cert_url, p.cert_no,
                p.introduction, p.introduction_en,
                p.service_types, p.hourly_rate,
-               p.rating, p.total_orders, p.status, p.reject_reason,
+               p.rating, p.review_count, p.total_orders, p.status, p.reject_reason,
                p.create_time
         FROM interpreter_profile p
         LEFT JOIN sys_user u ON p.user_id = u.id
@@ -112,6 +112,27 @@
     <!-- 更新译员评分（评论提交后自动刷新） -->
     <update id="updateRating">
         UPDATE interpreter_profile SET rating = #{rating} WHERE id = #{id}
+    </update>
+
+    <update id="updateRatingAndCount">
+        UPDATE interpreter_profile SET rating = #{rating}, review_count = #{reviewCount}, update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <!-- 评分重算串行化：先锁档案行，再做当前读统计与回写，避免并发评价用旧快照覆盖结果 -->
+    <select id="lockById" resultType="java.lang.Long">
+        SELECT id FROM interpreter_profile WHERE id = #{id} FOR UPDATE
+    </select>
+    <select id="lockByUserId" resultType="java.lang.Long">
+        SELECT id FROM interpreter_profile WHERE user_id = #{userId} FOR UPDATE
+    </select>
+
+    <!-- 原子增减已完成订单数：订单首次进入已完成 +1，已完成订单经协商同意取消 -1，且不下溢为负数 -->
+    <update id="incrementTotalOrders">
+        UPDATE interpreter_profile
+        SET total_orders = GREATEST(COALESCE(total_orders, 0) + #{delta}, 0),
+            update_time = NOW()
+        WHERE user_id = #{userId}
     </update>
 
     <!-- 图片清理：查询所有有证书的译员档案 -->

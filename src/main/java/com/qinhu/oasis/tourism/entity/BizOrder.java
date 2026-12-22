@@ -40,14 +40,19 @@ public class BizOrder {
     private BigDecimal paidAmount;
     /** 订单状态（参见 OrderStatus） */
     private Integer status;
+    /** 取消申请前状态，仅译员订单挂起时使用 */
+    private Integer prevStatus;
     /** 用户备注 */
     private String remark;
     /** 联系电话（游客预约时填写） */
     private String phone;
     /** 取消原因 */
     private String cancelReason;
-    /** 取消方标识：user=游客取消 interpreter=译员取消 */
+    /** 取消方标识：user=游客取消 interpreter=译员取消 system=系统超时 */
     private String cancelledBy;
+    private String cancelRequestBy;
+    private String cancelRequestReason;
+    private LocalDateTime cancelRequestTime;
     /** 是否已评价：0-否 1-是 */
     private Integer isCommented;
     private LocalDateTime createTime;

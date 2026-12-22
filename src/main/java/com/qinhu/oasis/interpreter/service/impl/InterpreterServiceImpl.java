@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
@@ -47,6 +48,7 @@ public class InterpreterServiceImpl implements InterpreterService {
     private static final Snowflake SNOWFLAKE = IdUtil.createSnowflake(1, 2);
 
     private final InterpreterProfileMapper profileMapper;
+    private final InterpreterScoreService interpreterScoreService;
     private final InterpreterOrderMapper orderMapper;
     private final SysUserMapper sysUserMapper;
     private final I18nUtil i18nUtil;
@@ -170,10 +172,16 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order.getStatus() != OrderStatus.PENDING) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 条件接单：数据库层再次约束 status 必须仍为 PENDING。
-        // 前置查询到这里之间有窗口，并发接单/取消时只有第一个请求能成功。
+        LocalDateTime now = LocalDateTime.now();
+        if (order.getStartTime() != null && order.getEndTime() != null
+                && !order.getEndTime().isAfter(now)) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        int targetStatus = order.getStartTime() != null && !order.getStartTime().isAfter(now)
+                ? OrderStatus.IN_PROGRESS : OrderStatus.WAITING_SERVICE;
+        // SQL 再核对服务时间、订单类型与状态，避免接单与定时任务竞态。
         int affected = orderMapper.acceptOrderConditionally(
-                orderId, userId, OrderStatus.ACCEPTED, OrderStatus.PENDING);
+                orderId, userId, targetStatus, OrderStatus.PENDING);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
@@ -182,7 +190,7 @@ public class InterpreterServiceImpl implements InterpreterService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void cancelOrder(Long orderId, Long userId, String reason) {
+    public String cancelOrder(Long orderId, Long userId, String reason) {
         BizOrder order = orderMapper.selectById(orderId);
         if (order == null) {
             throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
@@ -192,22 +200,129 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (!isUser && !isInterpreter) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.ACCEPTED) {
+        int status = order.getStatus();
+        String requestedBy = isUser ? "user" : "interpreter";
+        if (status != OrderStatus.PENDING && status != OrderStatus.WAITING_SERVICE
+                && status != OrderStatus.IN_PROGRESS) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 记录取消方
-        String cancelledBy = isUser ? "user" : "interpreter";
-        order.setCancelledBy(cancelledBy);
-        order.setCancelReason(reason);
-        order.setStatus(OrderStatus.CANCELLED);
-        // 条件取消：SQL 中约束 status 仍处于可取消状态(0=待接单/1=已接单)。
-        // 若无条件写入 CANCELLED，译员接单与游客取消并发时，后写方会覆盖先写方。
-        int affected = orderMapper.cancelOrderConditionally(
-                orderId, OrderStatus.CANCELLED, cancelledBy, reason);
+        // 先锁译员档案行，再改订单状态：与评价评分重算的加锁顺序保持一致（档案行 → 订单/评价行），避免死锁
+        interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId());
+        // 直接取消与协商窗口统一由 SQL 的 NOW() 与 start_time 判定，服务层不再用应用时钟预判
+        int affected;
+        String action;
+        if (status == OrderStatus.PENDING) {
+            affected = orderMapper.cancelOrderConditionally(
+                    orderId, OrderStatus.CANCELLED, requestedBy, reason, status);
+            action = "cancelled";
+        } else if (status == OrderStatus.WAITING_SERVICE) {
+            affected = orderMapper.cancelOrderConditionally(
+                    orderId, OrderStatus.CANCELLED, requestedBy, reason, status);
+            if (affected > 0) {
+                action = "cancelled";
+            } else {
+                affected = orderMapper.requestCancelConditionally(orderId, status, requestedBy, reason);
+                action = "cancelRequested";
+            }
+        } else {
+            affected = orderMapper.requestCancelConditionally(orderId, status, requestedBy, reason);
+            action = "cancelRequested";
+        }
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        log.info("Interpreter order cancelled: orderId={}, operatorId={}, cancelledBy={}, reason={}", orderId, userId, cancelledBy, reason);
+        log.info("Interpreter order cancellation action: orderId={}, operatorId={}, previousStatus={}, action={}",
+                orderId, userId, status, action);
+        return action;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void respondCancelRequest(Long orderId, Long userId, boolean approve) {
+        BizOrder order = pendingCancellation(orderId, userId);
+        String requestedBy = order.getCancelRequestBy();
+        boolean isApplicant = ("user".equals(requestedBy) && userId.equals(order.getUserId()))
+                || ("interpreter".equals(requestedBy) && userId.equals(order.getInterpreterId()));
+        if (isApplicant || (!"user".equals(requestedBy) && !"interpreter".equals(requestedBy))) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        // 先锁档案行再改订单状态，保持与评价重算一致的加锁顺序
+        boolean affectsReviewScore = OrderStatus.COMPLETED == order.getPrevStatus();
+        Long lockedProfileId = affectsReviewScore
+                ? interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId()) : null;
+        if (orderMapper.respondCancelRequestConditionally(orderId, requestedBy, approve) == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        if (affectsReviewScore) {
+            // 同意取消后已完成订单变为已取消：扣减译员已完成订单数（拒绝则恢复已完成，不增减）
+            if (approve && order.getInterpreterId() != null) {
+                profileMapper.incrementTotalOrders(order.getInterpreterId(), -1);
+            }
+            interpreterScoreService.recalculateLocked(lockedProfileId);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void withdrawCancelRequest(Long orderId, Long userId) {
+        BizOrder order = pendingCancellation(orderId, userId);
+        String requestedBy = order.getCancelRequestBy();
+        boolean isApplicant = ("user".equals(requestedBy) && userId.equals(order.getUserId()))
+                || ("interpreter".equals(requestedBy) && userId.equals(order.getInterpreterId()));
+        if (!isApplicant) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        // 先锁档案行再改订单状态，保持与评价重算一致的加锁顺序
+        boolean affectsReviewScore = OrderStatus.COMPLETED == order.getPrevStatus();
+        Long lockedProfileId = affectsReviewScore
+                ? interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId()) : null;
+        if (orderMapper.withdrawCancelRequestConditionally(orderId, requestedBy) == 0) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        if (affectsReviewScore) {
+            interpreterScoreService.recalculateLocked(lockedProfileId);
+        }
+    }
+
+    private BizOrder pendingCancellation(Long orderId, Long userId) {
+        BizOrder order = orderMapper.selectById(orderId);
+        if (order == null || order.getOrderType() == null || order.getOrderType() != OrderType.INTERPRETER) {
+            throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
+        }
+        if (!userId.equals(order.getUserId()) && !userId.equals(order.getInterpreterId())) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
+        }
+        if (order.getStatus() != OrderStatus.CANCEL_PENDING) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        return order;
+    }
+
+    @Override
+    public int autoCancelStalePendingOrders(int timeoutHours) {
+        return orderMapper.autoCancelStalePendingOrders(timeoutHours);
+    }
+
+    @Override
+    public int autoStartOrders() {
+        return orderMapper.autoStartDueOrders();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int autoCompleteOrders() {
+        // 逐单走条件完成：并发下只有真正完成成功的订单才给译员累加 total_orders，避免批量 UPDATE 后无法按译员计数
+        List<BizOrder> candidates = orderMapper.selectAutoCompletableOrders();
+        int completed = 0;
+        for (BizOrder order : candidates) {
+            if (orderMapper.completeOrderConditionally(order.getId(), OrderStatus.COMPLETED) == 1) {
+                if (order.getInterpreterId() != null) {
+                    profileMapper.incrementTotalOrders(order.getInterpreterId(), 1);
+                }
+                completed++;
+            }
+        }
+        return completed;
     }
 
     @Override
@@ -215,19 +330,27 @@ public class InterpreterServiceImpl implements InterpreterService {
         int offset = (page - 1) * size;
         long total = orderMapper.countByUserId(userId);
         List<InterpreterOrderVO> list = orderMapper.selectByUserId(userId, offset, size);
+        list.forEach(this::fillReviewEditable);
         return PageResult.of(total, list);
     }
 
     @Override
     public PageResult<InterpreterOrderVO> listReceivedOrders(Long interpreterId, Integer status, int page, int size) {
-        int offset = (page - 1) * size;
-        List<InterpreterOrderVO> list = orderMapper.selectByInterpreterId(interpreterId, offset, size);
-        if (status != null) {
-            list = list.stream().filter(o -> o.getStatus().equals(status)).collect(Collectors.toList());
+        // 仅已通过审核或暂停接单（仍可查看历史订单）的译员档案可访问接单列表
+        InterpreterProfile profile = profileMapper.selectByUserId(interpreterId);
+        Integer profileStatus = profile == null ? null : profile.getStatus();
+        if (profileStatus == null
+                || (profileStatus != InterpreterStatus.APPROVED && profileStatus != InterpreterStatus.PAUSED)) {
+            throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
+        int offset = (page - 1) * size;
+        List<InterpreterOrderVO> list = status == null
+                ? orderMapper.selectByInterpreterId(interpreterId, offset, size)
+                : orderMapper.selectByInterpreterIdAndStatus(interpreterId, status, offset, size);
         long total = status == null
                 ? orderMapper.countByInterpreterId(interpreterId)
-                : list.size();
+                : orderMapper.countByInterpreterIdAndStatus(interpreterId, status);
+        list.forEach(this::fillReviewEditable);
         return PageResult.of(total, list);
     }
 
@@ -241,15 +364,11 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (!userId.equals(order.getInterpreterId())) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.ACCEPTED) {
+        if (order.getStatus() != OrderStatus.PENDING) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        order.setCancelledBy("interpreter");
-        order.setCancelReason(reason);
-        order.setStatus(OrderStatus.CANCELLED);
-        // 条件拒绝：与 cancelOrder 共用同一条件更新，约束 status 仍为 0/1
         int affected = orderMapper.cancelOrderConditionally(
-                orderId, OrderStatus.CANCELLED, "interpreter", reason);
+                orderId, OrderStatus.CANCELLED, "interpreter", reason, OrderStatus.PENDING);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
@@ -263,16 +382,21 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (order == null) {
             throw new BizException(ResultCode.ORDER_NOT_EXIST, i18nUtil.msg(ResultCode.ORDER_NOT_EXIST));
         }
-        if (!userId.equals(order.getInterpreterId())) {
+        if (order.getOrderType() == null || order.getOrderType() != OrderType.INTERPRETER
+                || (!userId.equals(order.getUserId()) && !userId.equals(order.getInterpreterId()))) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
         if (order.getStatus() != OrderStatus.ACCEPTED && order.getStatus() != OrderStatus.IN_PROGRESS) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 条件完成：约束 status 仍处于 1/2，避免把已取消订单改成已完成
+        // 条件完成：约束 status 仍处于 1/2，避免把已取消/待协商订单改成已完成
         int affected = orderMapper.completeOrderConditionally(orderId, OrderStatus.COMPLETED);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        // 订单首次进入已完成：累加译员的已完成订单数（条件更新保证并发下只 +1）
+        if (order.getInterpreterId() != null) {
+            profileMapper.incrementTotalOrders(order.getInterpreterId(), 1);
         }
         log.info("Interpreter order completed: orderId={}, interpreterId={}", orderId, userId);
     }
@@ -414,6 +538,7 @@ public class InterpreterServiceImpl implements InterpreterService {
         vo.setServiceTypes(profile.getServiceTypes());
         vo.setHourlyRate(profile.getHourlyRate());
         vo.setRating(profile.getRating());
+        vo.setReviewCount(profile.getReviewCount());
         vo.setTotalOrders(profile.getTotalOrders());
         vo.setStatus(profile.getStatus());
         vo.setRejectReason(profile.getRejectReason());
@@ -508,20 +633,22 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (!isUser && !isInterpreter) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        // 使用 selectByUserId 或 selectByInterpreterId 获取完整 VO（含关联信息）
-        List<InterpreterOrderVO> list;
-        if (isUser) {
-            list = orderMapper.selectByUserId(userId, 0, 100);
-        } else {
-            list = orderMapper.selectByInterpreterId(userId, 0, 100);
+        // 按订单 ID 单条查询完整 VO（含关联信息），不再从最近 100 单列表中过滤
+        InterpreterOrderVO vo = orderMapper.selectVOById(orderId);
+        if (vo == null) {
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
-        InterpreterOrderVO vo = list.stream()
-                .filter(item -> item.getId().equals(orderId))
-                .findFirst()
-                .orElseThrow(() -> new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND)));
 
         fillInterpreterContact(vo, order);
+        fillReviewEditable(vo);
         return vo;
+    }
+
+    private void fillReviewEditable(InterpreterOrderVO vo) {
+        vo.setReviewEditable(vo.getStatus() != null && vo.getStatus() == OrderStatus.COMPLETED
+                && vo.getIsCommented() != null && vo.getIsCommented() == 1
+                && vo.getReviewCreateTime() != null
+                && !vo.getReviewCreateTime().isBefore(java.time.LocalDateTime.now().minusDays(7)));
     }
 
     /**

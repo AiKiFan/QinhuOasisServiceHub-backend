@@ -65,8 +65,24 @@ public interface InterpreterService {
      * @param orderId 订单 ID
      * @param userId  操作人用户 ID
      * @param reason  取消理由（可选）
+     * @return 实际动作：`cancelled` 直接取消 / `cancelRequested` 已发起取消申请
      */
-    void cancelOrder(Long orderId, Long userId, String reason);
+    String cancelOrder(Long orderId, Long userId, String reason);
+
+    /** 对方同意或拒绝取消申请；仅挂起订单的另一方可操作。 */
+    void respondCancelRequest(Long orderId, Long userId, boolean approve);
+
+    /** 申请人撤回取消申请，恢复此前的订单状态。 */
+    void withdrawCancelRequest(Long orderId, Long userId);
+
+    /** 系统取消超时未接单订单。 */
+    int autoCancelStalePendingOrders(int timeoutHours);
+
+    /** 系统将到达开始时间的待服务订单转为服务中。 */
+    int autoStartOrders();
+
+    /** 系统将到达结束时间的待服务/服务中订单转为已完成，并累加对应译员的已完成订单数。 */
+    int autoCompleteOrders();
 
     /**
      * 分页查询当前用户的翻译订单列表
@@ -99,10 +115,10 @@ public interface InterpreterService {
     void rejectOrder(Long orderId, Long userId, String reason);
 
     /**
-     * 译员完成服务
+     * 译员完成服务或游客确认完成
      *
      * @param orderId 订单 ID
-     * @param userId  译员用户 ID
+     * @param userId  订单双方之一的用户 ID
      */
     void completeOrder(Long orderId, Long userId);
 
