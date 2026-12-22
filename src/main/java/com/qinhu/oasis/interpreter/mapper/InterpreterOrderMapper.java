@@ -166,7 +166,15 @@ public interface InterpreterOrderMapper {
 
     int autoCancelStalePendingOrders(@Param("timeoutHours") int timeoutHours);
     int autoStartDueOrders();
-    int autoCompleteExpiredOrders();
+
+    /**
+     * 查询已到期、应由定时任务自动完成的译员订单（仅返回主键与译员用户 ID）
+     * <p>定时自动完成需逐单条件更新并按成功笔数累加译员的 {@code total_orders}，
+     * 因此先查出候选订单，再由服务层逐单执行条件完成。</p>
+     *
+     * @return 待自动完成的订单列表（status 为 1/2 且已过 end_time）
+     */
+    List<BizOrder> selectAutoCompletableOrders();
 
     /** 只允许已完成且尚未评价的译员订单被标记；并发时仅一次成功。 */
     int markCommentedConditionally(@Param("id") Long id);

@@ -141,6 +141,15 @@ public interface InterpreterProfileMapper {
      */
     Long lockByUserId(@Param("userId") Long userId);
 
+    /**
+     * 原子增减译员已完成订单数（按译员用户 ID 定位档案），结果不小于 0
+     *
+     * @param userId 译员用户 ID（对应 biz_order.interpreter_id）
+     * @param delta  增量：完成订单 +1，已完成订单协商取消 -1
+     * @return 受影响行数，0 表示该用户不存在译员档案
+     */
+    int incrementTotalOrders(@Param("userId") Long userId, @Param("delta") int delta);
+
     /** 查询所有有证书的译员档案（用于图片清理） */
     List<InterpreterProfile> selectAllForCleanup();
 }

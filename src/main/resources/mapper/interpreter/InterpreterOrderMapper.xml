@@ -172,10 +172,11 @@
           AND start_time &lt;= NOW() AND end_time &gt; NOW()
     </update>
 
-    <update id="autoCompleteExpiredOrders">
-        UPDATE biz_order SET status = 3, update_time = NOW()
+    <!-- 定时自动完成的候选订单；服务层逐单条件更新并按成功笔数累加译员 total_orders -->
+    <select id="selectAutoCompletableOrders" resultType="com.qinhu.oasis.tourism.entity.BizOrder">
+        SELECT id, interpreter_id FROM biz_order
         WHERE order_type = 1 AND deleted = 0 AND status IN (1, 2) AND end_time &lt;= NOW()
-    </update>
+    </select>
 
     <update id="markCommentedConditionally">
         UPDATE biz_order SET is_commented = 1, update_time = NOW()

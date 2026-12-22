@@ -2,6 +2,7 @@ package com.qinhu.oasis;
 
 import com.qinhu.oasis.common.constant.OrderStatus;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
+import com.qinhu.oasis.interpreter.service.InterpreterService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,6 +21,7 @@ class InterpreterOrderLifecycleIT {
     private static final long TOURIST = 998831L, INTERPRETER = 998832L;
     @Autowired JdbcTemplate jdbc;
     @Autowired InterpreterOrderMapper mapper;
+    @Autowired InterpreterService interpreterService;
 
     private long add(String suffix, int status, int hoursSinceCreated, int startOffset, int endOffset) {
         jdbc.update("INSERT INTO biz_order (order_no,order_type,user_id,interpreter_id,start_time,end_time,"
@@ -48,7 +50,7 @@ class InterpreterOrderLifecycleIT {
         assertThat(status(parked)).isEqualTo(OrderStatus.CANCEL_PENDING);
         assertThat(mapper.autoCancelStalePendingOrders(24)).isGreaterThanOrEqualTo(2);
         assertThat(mapper.autoStartDueOrders()).isGreaterThanOrEqualTo(1);
-        assertThat(mapper.autoCompleteExpiredOrders()).isGreaterThanOrEqualTo(1);
+        assertThat(interpreterService.autoCompleteOrders()).isGreaterThanOrEqualTo(1);
         assertThat(status(stale)).isEqualTo(4);
         assertThat(status(due)).isEqualTo(4);
         assertThat(status(start)).isEqualTo(2);

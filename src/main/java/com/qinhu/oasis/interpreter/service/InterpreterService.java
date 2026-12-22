@@ -80,7 +80,7 @@ public interface InterpreterService {
     /** 系统将到达开始时间的待服务订单转为服务中。 */
     int autoStartOrders();
 
-    /** 系统将到达结束时间的待服务/服务中订单转为已完成。 */
+    /** 系统将到达结束时间的待服务/服务中订单转为已完成，并累加对应译员的已完成订单数。 */
     int autoCompleteOrders();
 
     /**

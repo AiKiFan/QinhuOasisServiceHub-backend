@@ -247,6 +247,10 @@ public class InterpreterServiceImpl implements InterpreterService {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
         if (affectsReviewScore) {
+            // 同意取消后已完成订单变为已取消：扣减译员已完成订单数（拒绝则恢复已完成，不增减）
+            if (approve && order.getInterpreterId() != null) {
+                profileMapper.incrementTotalOrders(order.getInterpreterId(), -1);
+            }
             interpreterScoreService.recalculateLocked(lockedProfileId);
         }
     }
@@ -298,8 +302,20 @@ public class InterpreterServiceImpl implements InterpreterService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public int autoCompleteOrders() {
-        return orderMapper.autoCompleteExpiredOrders();
+        // 逐单走条件完成：并发下只有真正完成成功的订单才给译员累加 total_orders，避免批量 UPDATE 后无法按译员计数
+        List<BizOrder> candidates = orderMapper.selectAutoCompletableOrders();
+        int completed = 0;
+        for (BizOrder order : candidates) {
+            if (orderMapper.completeOrderConditionally(order.getId(), OrderStatus.COMPLETED) == 1) {
+                if (order.getInterpreterId() != null) {
+                    profileMapper.incrementTotalOrders(order.getInterpreterId(), 1);
+                }
+                completed++;
+            }
+        }
+        return completed;
     }
 
     @Override
@@ -370,6 +386,10 @@ public class InterpreterServiceImpl implements InterpreterService {
         int affected = orderMapper.completeOrderConditionally(orderId, OrderStatus.COMPLETED);
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        // 订单首次进入已完成：累加译员的已完成订单数（条件更新保证并发下只 +1）
+        if (order.getInterpreterId() != null) {
+            profileMapper.incrementTotalOrders(order.getInterpreterId(), 1);
         }
         log.info("Interpreter order completed: orderId={}, interpreterId={}", orderId, userId);
     }

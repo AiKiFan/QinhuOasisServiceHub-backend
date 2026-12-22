@@ -168,20 +168,75 @@ class InterpreterOrderLifecycleTest {
         when(orderMapper.selectById(ORDER)).thenReturn(accepted);
         when(orderMapper.completeOrderConditionally(ORDER, OrderStatus.COMPLETED)).thenReturn(1);
         service.completeOrder(ORDER, TOURIST);
+        verify(profileMapper).incrementTotalOrders(INTERPRETER, 1);
         assertThatThrownBy(() -> service.completeOrder(ORDER, 999L)).isInstanceOf(BizException.class);
         accepted.setStatus(OrderStatus.CANCEL_PENDING);
         assertThatThrownBy(() -> service.completeOrder(ORDER, TOURIST)).isInstanceOf(BizException.class);
+        verify(profileMapper, times(1)).incrementTotalOrders(INTERPRETER, 1);
+    }
+
+    @Test void completionIncrementsTotalOrdersOnlyWhenConditionalUpdateSucceeds() {
+        BizOrder accepted = order(OrderStatus.ACCEPTED, LocalDateTime.now().minusHours(1));
+        when(orderMapper.selectById(ORDER)).thenReturn(accepted);
+        when(orderMapper.completeOrderConditionally(ORDER, OrderStatus.COMPLETED)).thenReturn(0);
+        assertThatThrownBy(() -> service.completeOrder(ORDER, TOURIST)).isInstanceOf(BizException.class);
+        verify(profileMapper, never()).incrementTotalOrders(anyLong(), anyInt());
+
+        when(orderMapper.completeOrderConditionally(ORDER, OrderStatus.COMPLETED)).thenReturn(1);
+        service.completeOrder(ORDER, TOURIST);
+        verify(profileMapper, times(1)).incrementTotalOrders(INTERPRETER, 1);
+    }
+
+    @Test void approvedCancelOfCompletedOrderDecrementsTotalOrders() {
+        BizOrder pending = order(OrderStatus.CANCEL_PENDING, LocalDateTime.now().minusDays(2));
+        pending.setPrevStatus(OrderStatus.COMPLETED);
+        pending.setCancelRequestBy("user");
+        when(orderMapper.selectById(ORDER)).thenReturn(pending);
+        when(orderMapper.respondCancelRequestConditionally(anyLong(), anyString(), anyBoolean())).thenReturn(1);
+
+        // 拒绝：订单恢复已完成，不扣减
+        service.respondCancelRequest(ORDER, INTERPRETER, false);
+        verify(profileMapper, never()).incrementTotalOrders(anyLong(), anyInt());
+
+        // 同意且原状态为已完成：订单变为已取消，扣减 1
+        service.respondCancelRequest(ORDER, INTERPRETER, true);
+        org.mockito.InOrder inOrder = inOrder(orderMapper, profileMapper, scoreService);
+        inOrder.verify(orderMapper).respondCancelRequestConditionally(ORDER, "user", true);
+        inOrder.verify(profileMapper).incrementTotalOrders(INTERPRETER, -1);
+        inOrder.verify(scoreService).recalculateLocked(PROFILE_ID);
+        verify(profileMapper, times(1)).incrementTotalOrders(anyLong(), anyInt());
+
+        // 原状态为待服务/服务中的协商同意不影响已完成订单数
+        pending.setPrevStatus(OrderStatus.WAITING_SERVICE);
+        service.respondCancelRequest(ORDER, INTERPRETER, true);
+        verify(profileMapper, times(1)).incrementTotalOrders(anyLong(), anyInt());
+    }
+
+    @Test void cancelRequestOnCompletedOrderDoesNotChangeTotalOrdersBeforeApproval() {
+        BizOrder completed = order(OrderStatus.COMPLETED, LocalDateTime.now().minusDays(2));
+        when(orderMapper.selectById(ORDER)).thenReturn(completed);
+        when(orderMapper.requestCancelConditionally(anyLong(), anyInt(), anyString(), any())).thenReturn(1);
+        service.cancelOrder(ORDER, TOURIST, "reason");
+        verify(profileMapper, never()).incrementTotalOrders(anyLong(), anyInt());
     }
 
     @Test void scheduledTransitionsHaveSeparateStatusPredicates() {
         when(orderMapper.autoCancelStalePendingOrders(24)).thenReturn(2);
         when(orderMapper.autoStartDueOrders()).thenReturn(3);
-        when(orderMapper.autoCompleteExpiredOrders()).thenReturn(1);
+        BizOrder auto1 = order(OrderStatus.IN_PROGRESS, LocalDateTime.now().minusDays(1)); auto1.setId(7001L);
+        BizOrder auto2 = order(OrderStatus.ACCEPTED, LocalDateTime.now().minusDays(1)); auto2.setId(7002L);
+        auto2.setInterpreterId(201L);
+        when(orderMapper.selectAutoCompletableOrders()).thenReturn(java.util.List.of(auto1, auto2));
+        when(orderMapper.completeOrderConditionally(7001L, OrderStatus.COMPLETED)).thenReturn(1);
+        when(orderMapper.completeOrderConditionally(7002L, OrderStatus.COMPLETED)).thenReturn(0);
         service.autoCancelStalePendingOrders(24);
         service.autoStartOrders();
-        service.autoCompleteOrders();
+        assertThat(service.autoCompleteOrders()).isEqualTo(1);
         verify(orderMapper).autoCancelStalePendingOrders(24);
         verify(orderMapper).autoStartDueOrders();
-        verify(orderMapper).autoCompleteExpiredOrders();
+        verify(orderMapper).selectAutoCompletableOrders();
+        // 仅对条件完成成功的订单累加译员已完成订单数
+        verify(profileMapper, times(1)).incrementTotalOrders(INTERPRETER, 1);
+        verify(profileMapper, never()).incrementTotalOrders(201L, 1);
     }
 }

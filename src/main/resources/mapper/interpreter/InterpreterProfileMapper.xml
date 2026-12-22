@@ -127,6 +127,14 @@
         SELECT id FROM interpreter_profile WHERE user_id = #{userId} FOR UPDATE
     </select>
 
+    <!-- 原子增减已完成订单数：订单首次进入已完成 +1，已完成订单经协商同意取消 -1，且不下溢为负数 -->
+    <update id="incrementTotalOrders">
+        UPDATE interpreter_profile
+        SET total_orders = GREATEST(COALESCE(total_orders, 0) + #{delta}, 0),
+            update_time = NOW()
+        WHERE user_id = #{userId}
+    </update>
+
     <!-- 图片清理：查询所有有证书的译员档案 -->
     <select id="selectAllForCleanup" resultType="com.qinhu.oasis.interpreter.entity.InterpreterProfile">
         SELECT * FROM interpreter_profile
