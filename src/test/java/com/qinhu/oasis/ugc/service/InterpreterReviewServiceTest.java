@@ -8,6 +8,7 @@ import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
+import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
 import com.qinhu.oasis.restaurant.mapper.RestaurantMapper;
 import com.qinhu.oasis.restaurant.service.RestaurantService;
 import com.qinhu.oasis.tourism.entity.BizOrder;
@@ -25,7 +26,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -39,6 +39,7 @@ class InterpreterReviewServiceTest {
     @Mock BizCommentMapper comments;
     @Mock UgcPostMapper posts;
     @Mock InterpreterProfileMapper profiles;
+    @Mock InterpreterScoreService scoreService;
     @Mock InterpreterOrderMapper orders;
     @Mock RestaurantMapper restaurants;
     @Mock RestaurantService restaurantService;
@@ -56,8 +57,7 @@ class InterpreterReviewServiceTest {
         order.setInterpreterId(interpreter); order.setStatus(OrderStatus.COMPLETED);
         when(orders.selectById(orderId)).thenReturn(order);
         when(orders.markCommentedConditionally(orderId)).thenReturn(1);
-        when(comments.avgRating(profileId, CommentTargetType.INTERPRETER)).thenReturn(4.5);
-        when(comments.countRatedByTarget(profileId, CommentTargetType.INTERPRETER)).thenReturn(2);
+        when(scoreService.lockByProfileId(profileId)).thenReturn(profileId);
         when(comments.selectByTarget(eq(profileId), eq(CommentTargetType.INTERPRETER), anyInt(), anyInt())).thenReturn(List.of());
     }
 
@@ -89,13 +89,19 @@ class InterpreterReviewServiceTest {
         assertThatThrownBy(() -> service.createComment(req, user)).isInstanceOf(BizException.class);
     }
 
-    @Test void newReviewMarksOrderAndRecomputesAverageAndCount() {
+    @Test void newReviewLocksProfileMarksOrderPersistsAndRecalculates() {
         service.createComment(request(), user);
         verify(comments).insert(argThat(c -> c.getOrderId().equals(orderId) && c.getTargetId().equals(profileId)
                 && c.getTargetType() == 5 && c.getImages().contains("one.jpg")));
         verify(orders).markCommentedConditionally(orderId);
-        verify(profiles).updateRatingAndCount(profileId, new BigDecimal("4.50"), 2);
         verify(comments, never()).selectByUserAndTarget(anyLong(), anyLong(), eq(5));
+
+        // 顺序约束：先锁档案行 → 标记订单已评 → 写入评价 → 当前读重算，避免并发评价互相覆盖
+        org.mockito.InOrder inOrder = inOrder(scoreService, orders, comments);
+        inOrder.verify(scoreService).lockByProfileId(profileId);
+        inOrder.verify(orders).markCommentedConditionally(orderId);
+        inOrder.verify(comments).insert(any());
+        inOrder.verify(scoreService).recalculateLocked(profileId);
     }
 
     @Test void existingReviewEditableSevenDaysButNotAfter() {
@@ -108,8 +114,12 @@ class InterpreterReviewServiceTest {
         service.createComment(request(), user);
         verify(comments).updateById(argThat(c -> c.getId().equals(77L)));
         verify(orders, never()).markCommentedConditionally(anyLong());
+        verify(scoreService).lockByProfileId(profileId);
+        verify(scoreService).recalculateLocked(profileId);
         existing.setCreateTime(LocalDateTime.now().minusDays(8));
         assertThatThrownBy(() -> service.createComment(request(), user)).isInstanceOf(BizException.class);
+        verify(scoreService, times(1)).recalculateLocked(profileId);
+        verify(profiles, never()).updateRatingAndCount(anyLong(), any(), anyInt());
     }
 
     @Test void onlyProfileOwnerRepliesToExistingRootReview() {
@@ -123,6 +133,8 @@ class InterpreterReviewServiceTest {
         service.createComment(req, interpreter);
         verify(comments).insert(argThat(c -> c.getParentId().equals(77L)
                 && c.getReplyToUserId().equals(user) && c.getRating() == null && c.getOrderId() == null));
+        verify(scoreService, never()).lockByProfileId(anyLong());
+        verify(scoreService, never()).recalculateLocked(anyLong());
         verify(profiles, never()).updateRatingAndCount(anyLong(), any(), anyInt());
     }
 

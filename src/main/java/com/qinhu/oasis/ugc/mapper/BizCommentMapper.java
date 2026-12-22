@@ -85,8 +85,17 @@ public interface BizCommentMapper {
 
     BizComment selectCommentById(@Param("id") Long id, @Param("targetType") int targetType);
 
-    /** 只统计订单与档案所属译员匹配且已完成的有效一级评价。 */
-    int countRatedByTarget(@Param("targetId") Long targetId, @Param("targetType") int targetType);
+    /**
+     * 当前读：取出译员全部有效一级评价的评分（锁定读，加共享锁），用于评分重算
+     * <p>只统计订单仍为已完成、归属合法、未删除、状态正常且评分 1~5 的一级评价；
+     * 锁定读不受可重复读事务旧快照影响，总能读到最新已提交数据。</p>
+     *
+     * @param targetId   译员档案 ID
+     * @param targetType 目标类型（固定为 5）
+     * @return 有效评分列表（按评论 ID 升序）
+     */
+    List<Integer> selectValidRatingListForUpdate(@Param("targetId") Long targetId,
+                                                 @Param("targetType") int targetType);
 
     List<CommentVO> selectRepliesByRootIds(@Param("rootIds") List<Long> rootIds);
 }

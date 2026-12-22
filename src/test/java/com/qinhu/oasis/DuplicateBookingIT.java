@@ -1,5 +1,7 @@
 package com.qinhu.oasis;
 
+import com.qinhu.oasis.common.constant.OrderStatus;
+import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +45,9 @@ class DuplicateBookingIT {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private InterpreterOrderMapper orderMapper;
 
     @Test
     @DisplayName("Spring 上下文与唯一索引就位")
@@ -124,7 +129,72 @@ class DuplicateBookingIT {
         assertThat(rows).hasSize(2);
     }
 
+    @Test
+    @Sql(statements = "DELETE FROM biz_order WHERE user_id = 980001")
+    @DisplayName("已完成订单重新协商取消时不占用原时段，不与同时段新订单冲突")
+    void completedOrderCancelRequestAfterRebookDoesNotCollide() {
+        insertOrder("IT-DONE-1", 3);
+        long oldId = orderId("IT-DONE-1");
+        assertThat(activeFlag(oldId)).isNull();
+
+        // 已完成订单不占时段；同一用户+译员+时段可重新下单
+        insertOrder("IT-REBOOK-1", 0);
+        assertThat(activeFlag(orderId("IT-REBOOK-1"))).isEqualTo(1);
+
+        // 对旧的已完成订单发起取消申请：status 7 且 prev_status 3，active_flag 仍为 NULL，不撞唯一索引
+        assertThat(orderMapper.requestCancelConditionally(oldId, OrderStatus.COMPLETED, "user", "行程变更"))
+                .isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM biz_order WHERE id=?", Integer.class, oldId))
+                .isEqualTo(OrderStatus.CANCEL_PENDING);
+        assertThat(jdbcTemplate.queryForObject("SELECT prev_status FROM biz_order WHERE id=?", Integer.class, oldId))
+                .isEqualTo(OrderStatus.COMPLETED);
+        assertThat(activeFlag(oldId)).isNull();
+        assertThat(countOrders()).isEqualTo(2);
+    }
+
+    @Test
+    @Sql(statements = "DELETE FROM biz_order WHERE user_id = 980001")
+    @DisplayName("待服务发起的取消协商仍占用时段，重复预约继续被拦截")
+    void cancelPendingFromWaitingServiceStillOccupiesSlot() {
+        insertOrder("IT-WAIT-1", OrderStatus.WAITING_SERVICE);
+        long id = orderId("IT-WAIT-1");
+        jdbcTemplate.update("UPDATE biz_order SET create_time = DATE_SUB(NOW(), INTERVAL 7 HOUR) WHERE id = ?", id);
+
+        assertThat(orderMapper.requestCancelConditionally(id, OrderStatus.WAITING_SERVICE, "user", "临时有事"))
+                .isEqualTo(1);
+        assertThat(activeFlag(id)).isEqualTo(1);
+        assertThatThrownBy(() -> insertOrder("IT-WAIT-2", OrderStatus.PENDING))
+                .as("待服务发起的取消待确认仍占用时段，应被唯一索引拒绝")
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    @Sql(statements = "DELETE FROM biz_order WHERE user_id = 980001")
+    @DisplayName("服务中发起的取消协商同样占用时段，重复预约继续被拦截")
+    void cancelPendingFromInProgressStillOccupiesSlot() {
+        insertOrder("IT-PROG-1", OrderStatus.IN_PROGRESS);
+        long id = orderId("IT-PROG-1");
+        jdbcTemplate.update("UPDATE biz_order SET status = ?, prev_status = ? WHERE id = ?",
+                OrderStatus.CANCEL_PENDING, OrderStatus.IN_PROGRESS, id);
+
+        assertThat(activeFlag(id)).isEqualTo(1);
+        assertThatThrownBy(() -> insertOrder("IT-PROG-2", OrderStatus.PENDING))
+                .as("服务中发起的取消待确认仍占用时段，应被唯一索引拒绝")
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
     // ───────────── 辅助方法 ─────────────
+
+    private long orderId(String orderNo) {
+        Long id = jdbcTemplate.queryForObject(
+                "SELECT id FROM biz_order WHERE order_no = ?", Long.class, orderNo);
+        return id == null ? 0L : id;
+    }
+
+    private Integer activeFlag(long id) {
+        return jdbcTemplate.queryForObject(
+                "SELECT active_flag FROM biz_order WHERE id = ?", Integer.class, id);
+    }
 
     private void insertOrder(String orderNo, int status) {
         jdbcTemplate.update(

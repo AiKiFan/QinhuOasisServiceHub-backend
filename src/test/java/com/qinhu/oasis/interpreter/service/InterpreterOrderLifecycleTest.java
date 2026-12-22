@@ -6,6 +6,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
+import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
 import com.qinhu.oasis.interpreter.service.impl.InterpreterServiceImpl;
 import com.qinhu.oasis.sys.mapper.SysUserMapper;
 import com.qinhu.oasis.tourism.entity.BizOrder;
@@ -30,11 +31,17 @@ class InterpreterOrderLifecycleTest {
     private static final long ORDER = 9001L, TOURIST = 100L, INTERPRETER = 200L;
     @Mock InterpreterOrderMapper orderMapper;
     @Mock InterpreterProfileMapper profileMapper;
+    @Mock InterpreterScoreService scoreService;
     @Mock SysUserMapper userMapper;
     @Mock I18nUtil i18n;
     @InjectMocks InterpreterServiceImpl service;
 
-    @BeforeEach void setup() { when(i18n.msg(any(ResultCode.class))).thenReturn("error"); }
+    private static final long PROFILE_ID = 55L;
+
+    @BeforeEach void setup() {
+        when(i18n.msg(any(ResultCode.class))).thenReturn("error");
+        when(scoreService.lockByInterpreterUserId(INTERPRETER)).thenReturn(PROFILE_ID);
+    }
 
     private BizOrder order(int status, LocalDateTime created) {
         BizOrder o = new BizOrder();
@@ -68,6 +75,9 @@ class InterpreterOrderLifecycleTest {
         service.cancelOrder(ORDER, TOURIST, "reason");
         verify(orderMapper).cancelOrderConditionally(ORDER, OrderStatus.CANCELLED, "user", "reason", OrderStatus.ACCEPTED);
         verify(orderMapper, never()).requestCancelConditionally(anyLong(), anyInt(), anyString(), any());
+        // 待服务订单直接取消不改动评分口径，但仍先锁档案行（统一加锁顺序），且不重算评分
+        verify(scoreService).lockByInterpreterUserId(INTERPRETER);
+        verify(scoreService, never()).recalculateLocked(anyLong());
     }
 
     @Test void lateCancellationRequiresAgreementAndOnlyCounterpartyCanRespond() {
@@ -87,6 +97,41 @@ class InterpreterOrderLifecycleTest {
         when(orderMapper.withdrawCancelRequestConditionally(anyLong(), anyString())).thenReturn(1);
         service.withdrawCancelRequest(ORDER, TOURIST);
         verify(orderMapper).withdrawCancelRequestConditionally(ORDER, "user");
+        // 待服务发起的协商不改变评价可见性，不重算评分
+        verify(scoreService, never()).recalculateLocked(anyLong());
+    }
+
+    @Test void completedOrderCancelLifecycleLocksProfileBeforeOrderUpdateAndRecalculatesScore() {
+        BizOrder completed = order(OrderStatus.COMPLETED, LocalDateTime.now().minusDays(2));
+        when(orderMapper.selectById(ORDER)).thenReturn(completed);
+        when(orderMapper.requestCancelConditionally(anyLong(), anyInt(), anyString(), any())).thenReturn(1);
+        when(orderMapper.respondCancelRequestConditionally(anyLong(), anyString(), anyBoolean())).thenReturn(1);
+        when(orderMapper.withdrawCancelRequestConditionally(anyLong(), anyString())).thenReturn(1);
+
+        // 发起取消申请：先锁档案行 → 订单转取消待确认 → 重算评分（评价改为不公开）
+        service.cancelOrder(ORDER, TOURIST, "reason");
+        org.mockito.InOrder cancelOrder = inOrder(scoreService, orderMapper);
+        cancelOrder.verify(scoreService).lockByInterpreterUserId(INTERPRETER);
+        cancelOrder.verify(orderMapper).requestCancelConditionally(ORDER, OrderStatus.COMPLETED, "user", "reason");
+        cancelOrder.verify(scoreService).recalculateLocked(PROFILE_ID);
+
+        // 对方拒绝：先锁档案行 → 恢复已完成 → 重算评分（评价重新计入）
+        completed.setStatus(OrderStatus.CANCEL_PENDING);
+        completed.setPrevStatus(OrderStatus.COMPLETED);
+        completed.setCancelRequestBy("user");
+        service.respondCancelRequest(ORDER, INTERPRETER, false);
+        org.mockito.InOrder respond = inOrder(scoreService, orderMapper);
+        respond.verify(scoreService).lockByInterpreterUserId(INTERPRETER);
+        respond.verify(orderMapper).respondCancelRequestConditionally(ORDER, "user", false);
+        respond.verify(scoreService).recalculateLocked(PROFILE_ID);
+
+        // 申请人撤回：先锁档案行 → 恢复已完成 → 重算评分
+        service.withdrawCancelRequest(ORDER, TOURIST);
+        org.mockito.InOrder withdraw = inOrder(scoreService, orderMapper);
+        withdraw.verify(scoreService).lockByInterpreterUserId(INTERPRETER);
+        withdraw.verify(orderMapper).withdrawCancelRequestConditionally(ORDER, "user");
+        withdraw.verify(scoreService).recalculateLocked(PROFILE_ID);
+        verify(scoreService, times(3)).recalculateLocked(PROFILE_ID);
     }
 
     @Test void completingOrderAllowsTouristButNotStrangerOrPendingCancel() {

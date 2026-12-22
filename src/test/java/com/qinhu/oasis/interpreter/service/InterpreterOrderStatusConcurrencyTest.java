@@ -6,6 +6,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.interpreter.mapper.InterpreterOrderMapper;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
+import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
 import com.qinhu.oasis.interpreter.service.impl.InterpreterServiceImpl;
 import com.qinhu.oasis.sys.mapper.SysUserMapper;
 import com.qinhu.oasis.tourism.entity.BizOrder;
@@ -50,6 +51,8 @@ class InterpreterOrderStatusConcurrencyTest {
 
     @Mock
     private InterpreterProfileMapper profileMapper;
+    @Mock
+    private InterpreterScoreService scoreService;
     @Mock
     private InterpreterOrderMapper orderMapper;
     @Mock

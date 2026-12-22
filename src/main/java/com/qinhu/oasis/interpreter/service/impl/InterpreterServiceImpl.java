@@ -48,6 +48,7 @@ public class InterpreterServiceImpl implements InterpreterService {
     private static final Snowflake SNOWFLAKE = IdUtil.createSnowflake(1, 2);
 
     private final InterpreterProfileMapper profileMapper;
+    private final InterpreterScoreService interpreterScoreService;
     private final InterpreterOrderMapper orderMapper;
     private final SysUserMapper sysUserMapper;
     private final I18nUtil i18nUtil;
@@ -203,22 +204,26 @@ public class InterpreterServiceImpl implements InterpreterService {
         String requestedBy = isUser ? "user" : "interpreter";
         boolean withinSixHours = order.getCreateTime() != null
                 && !order.getCreateTime().isBefore(LocalDateTime.now().minusHours(6));
+        if (status != OrderStatus.PENDING && status != OrderStatus.WAITING_SERVICE
+                && status != OrderStatus.IN_PROGRESS && status != OrderStatus.COMPLETED) {
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        }
+        // 先锁译员档案行，再改订单状态：与评价评分重算的加锁顺序保持一致（档案行 → 订单/评价行），避免死锁
+        Long lockedProfileId = status == OrderStatus.PENDING
+                ? null : interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId());
         int affected;
         if (status == OrderStatus.PENDING || (status == OrderStatus.WAITING_SERVICE && withinSixHours)) {
             affected = orderMapper.cancelOrderConditionally(
                     orderId, OrderStatus.CANCELLED, requestedBy, reason, status);
-        } else if (status == OrderStatus.WAITING_SERVICE || status == OrderStatus.IN_PROGRESS
-                || status == OrderStatus.COMPLETED) {
-            affected = orderMapper.requestCancelConditionally(orderId, status, requestedBy, reason);
         } else {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+            affected = orderMapper.requestCancelConditionally(orderId, status, requestedBy, reason);
         }
         if (affected == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        // 完成后发起协商即不再公开评价；拒绝/撤回时重新计入，最终取消时保持排除。
+        // 完成后发起协商即不再公开评价；拒绝/撤回时重新计入，最终取消时保持排除。统一走当前读重算。
         if (status == OrderStatus.COMPLETED) {
-            profileMapper.refreshReviewScoreByUserId(order.getInterpreterId());
+            interpreterScoreService.recalculateLocked(lockedProfileId);
         }
         log.info("Interpreter order cancellation action: orderId={}, operatorId={}, previousStatus={}",
                 orderId, userId, status);
@@ -234,11 +239,15 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (isApplicant || (!"user".equals(requestedBy) && !"interpreter".equals(requestedBy))) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
+        // 先锁档案行再改订单状态，保持与评价重算一致的加锁顺序
+        boolean affectsReviewScore = OrderStatus.COMPLETED == order.getPrevStatus();
+        Long lockedProfileId = affectsReviewScore
+                ? interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId()) : null;
         if (orderMapper.respondCancelRequestConditionally(orderId, requestedBy, approve) == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        if (OrderStatus.COMPLETED == order.getPrevStatus()) {
-            profileMapper.refreshReviewScoreByUserId(order.getInterpreterId());
+        if (affectsReviewScore) {
+            interpreterScoreService.recalculateLocked(lockedProfileId);
         }
     }
 
@@ -252,11 +261,15 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (!isApplicant) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
+        // 先锁档案行再改订单状态，保持与评价重算一致的加锁顺序
+        boolean affectsReviewScore = OrderStatus.COMPLETED == order.getPrevStatus();
+        Long lockedProfileId = affectsReviewScore
+                ? interpreterScoreService.lockByInterpreterUserId(order.getInterpreterId()) : null;
         if (orderMapper.withdrawCancelRequestConditionally(orderId, requestedBy) == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
         }
-        if (OrderStatus.COMPLETED == order.getPrevStatus()) {
-            profileMapper.refreshReviewScoreByUserId(order.getInterpreterId());
+        if (affectsReviewScore) {
+            interpreterScoreService.recalculateLocked(lockedProfileId);
         }
     }
 

@@ -12,6 +12,7 @@ import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
+import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
 import com.qinhu.oasis.restaurant.mapper.RestaurantMapper;
 import com.qinhu.oasis.restaurant.service.RestaurantService;
 import com.qinhu.oasis.ugc.dto.CommentVO;
@@ -50,6 +51,7 @@ public class BizCommentServiceImpl implements BizCommentService {
     private final BizCommentMapper bizCommentMapper;
     private final UgcPostMapper ugcPostMapper;
     private final InterpreterProfileMapper interpreterProfileMapper;
+    private final InterpreterScoreService interpreterScoreService;
     private final InterpreterOrderMapper interpreterOrderMapper;
     private final RestaurantMapper restaurantMapper;
     private final RestaurantService restaurantService;
@@ -149,7 +151,11 @@ public class BizCommentServiceImpl implements BizCommentService {
                     i18nUtil.msg(ResultCode.REVIEW_ORDER_NOT_COMPLETED));
         }
         BizComment existing = bizCommentMapper.selectByOrderId(req.getOrderId());
+        Long lockedProfileId;
         if (existing == null) {
+            // 写评价前先锁译员档案行：同一译员的并发评价排队执行，并保证
+            // 「档案行 → 订单/评价行」的统一加锁顺序，避免与取消协商路径互相等待
+            lockedProfileId = interpreterScoreService.lockByProfileId(profile.getId());
             // 先条件锁定评价资格；插入或聚合失败时事务一并回滚。
             if (interpreterOrderMapper.markCommentedConditionally(req.getOrderId()) != 1) {
                 throw new BizException(ResultCode.ORDER_ALREADY_COMMENTED,
@@ -178,6 +184,8 @@ public class BizCommentServiceImpl implements BizCommentService {
                     || existing.getCreateTime().isBefore(LocalDateTime.now().minusDays(7))) {
                 throw new BizException(ResultCode.REVIEW_EDIT_EXPIRED, i18nUtil.msg(ResultCode.REVIEW_EDIT_EXPIRED));
             }
+            // 校验通过后再锁档案行并更新评价
+            lockedProfileId = interpreterScoreService.lockByProfileId(profile.getId());
             existing.setContent(req.getContent());
             existing.setRating(req.getRating());
             existing.setImages(req.getImages() == null ? null : JSONUtil.toJsonStr(req.getImages()));
@@ -185,11 +193,8 @@ public class BizCommentServiceImpl implements BizCommentService {
                 throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
             }
         }
-        Double avg = bizCommentMapper.avgRating(profile.getId(), CommentTargetType.INTERPRETER);
-        int count = bizCommentMapper.countRatedByTarget(profile.getId(), CommentTargetType.INTERPRETER);
-        BigDecimal rating = avg == null ? BigDecimal.ZERO.setScale(2)
-                : BigDecimal.valueOf(avg).setScale(2, java.math.RoundingMode.HALF_UP);
-        interpreterProfileMapper.updateRatingAndCount(profile.getId(), rating, count);
+        // 当前读统计（FOR SHARE）并回写评分与评价数，避免可重复读旧快照覆盖并发评价结果
+        interpreterScoreService.recalculateLocked(lockedProfileId);
         return commentResult(existing, req, userId);
     }
 

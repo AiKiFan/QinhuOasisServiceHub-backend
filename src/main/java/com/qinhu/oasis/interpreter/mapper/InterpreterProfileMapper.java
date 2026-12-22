@@ -125,8 +125,21 @@ public interface InterpreterProfileMapper {
                               @Param("rating") java.math.BigDecimal rating,
                               @Param("reviewCount") int reviewCount);
 
-    /** 订单状态变化后，按当前有效已完成订单的评价重算档案分数。 */
-    int refreshReviewScoreByUserId(@Param("userId") Long userId);
+    /**
+     * 锁定译员档案行（按主键，SELECT ... FOR UPDATE），用于评分重算串行化
+     *
+     * @param id 档案 ID
+     * @return 档案 ID，档案不存在时返回 null
+     */
+    Long lockById(@Param("id") Long id);
+
+    /**
+     * 锁定译员档案行（按译员用户 ID，SELECT ... FOR UPDATE），用于评分重算串行化
+     *
+     * @param userId 译员用户 ID
+     * @return 档案 ID，档案不存在时返回 null
+     */
+    Long lockByUserId(@Param("userId") Long userId);
 
     /** 查询所有有证书的译员档案（用于图片清理） */
     List<InterpreterProfile> selectAllForCleanup();
