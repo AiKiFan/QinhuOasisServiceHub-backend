@@ -125,4 +125,18 @@ class InterpreterReviewServiceTest {
                 && c.getReplyToUserId().equals(user) && c.getRating() == null && c.getOrderId() == null));
         verify(profiles, never()).updateRatingAndCount(anyLong(), any(), anyInt());
     }
+
+    @Test void nonInterpreterCommentIgnoresIncomingOrderId() {
+        CreateCommentReq req = new CreateCommentReq();
+        req.setTargetType(CommentTargetType.POST);
+        req.setTargetId(1L);
+        req.setContent("攻略评论");
+        req.setOrderId(orderId);
+
+        service.createComment(req, user);
+
+        verify(comments).insert(argThat(c -> c.getTargetType() == CommentTargetType.POST
+                && c.getTargetId().equals(1L) && c.getOrderId() == null));
+        verify(posts).incrementCommentCount(1L);
+    }
 }

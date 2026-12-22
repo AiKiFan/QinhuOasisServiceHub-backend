@@ -23,12 +23,12 @@ import static org.assertj.core.api.Assertions.*;
 @SpringBootTest
 @ActiveProfiles("test")
 @Sql(statements = {
-        "DELETE FROM biz_comment WHERE target_id = 998831 OR order_id IN (998841,998842)",
+        "DELETE FROM biz_comment WHERE target_id IN (998831, 998999) OR order_id IN (998841,998842)",
         "DELETE FROM biz_order WHERE id IN (998841,998842)",
         "DELETE FROM interpreter_profile WHERE id = 998831"
 })
 @Sql(statements = {
-        "DELETE FROM biz_comment WHERE target_id = 998831 OR order_id IN (998841,998842)",
+        "DELETE FROM biz_comment WHERE target_id IN (998831, 998999) OR order_id IN (998841,998842)",
         "DELETE FROM biz_order WHERE id IN (998841,998842)",
         "DELETE FROM interpreter_profile WHERE id = 998831"
 }, executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
@@ -144,5 +144,28 @@ class InterpreterReviewIT {
                 .isEqualByComparingTo("4.00");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_comment WHERE id=?", Integer.class, review.getId()))
                 .isEqualTo(1);
+    }
+
+    @Test void nonInterpreterCommentCannotSquatOrderIdAndBlockReview() {
+        fixture();
+        // 其他类型评论恶意带上该订单 ID，期望不占用 order_id
+        CreateCommentReq squat = new CreateCommentReq();
+        squat.setTargetId(998999L);
+        squat.setTargetType(2);
+        squat.setContent("带订单号的攻略评论");
+        squat.setOrderId(998841L);
+        service.createComment(squat, 999001L);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM biz_comment WHERE target_type=2 AND target_id=998999 AND order_id IS NOT NULL",
+                Integer.class)).isZero();
+
+        // 该订单的真实评价不受影响，可正常提交并回写评分
+        CommentVO review = service.createComment(req(998841L, 5), TOURIST);
+        assertThat(review.getOrderId()).isEqualTo(998841L);
+        assertThat(jdbc.queryForObject("SELECT review_count FROM interpreter_profile WHERE id=?", Integer.class, PROFILE))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT rating FROM interpreter_profile WHERE id=?", BigDecimal.class, PROFILE))
+                .isEqualByComparingTo("5.00");
     }
 }

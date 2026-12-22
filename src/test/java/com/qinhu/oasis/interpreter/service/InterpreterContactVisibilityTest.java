@@ -102,12 +102,42 @@ class InterpreterContactVisibilityTest {
         InterpreterOrderVO source = baseVo();
         source.setTotalAmount(new BigDecimal("660.00"));
         when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.PENDING));
-        when(orderMapper.selectByInterpreterId(anyLong(), anyInt(), anyInt()))
-                .thenReturn(List.of(source));
+        when(orderMapper.selectVOById(ORDER_ID)).thenReturn(source);
 
         InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, INTERPRETER_ID);
 
         assertThat(vo.getTotalAmount()).isEqualByComparingTo("660.00");
+    }
+
+    @Test
+    @DisplayName("订单详情按订单 ID 单条查询，不依赖最近 100 单列表窗口")
+    void detailLoadsByOrderIdDirectly() {
+        when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.COMPLETED));
+        InterpreterOrderVO source = baseVo();
+        source.setStatus(OrderStatus.COMPLETED);
+        source.setIsCommented(1);
+        source.setReviewCreateTime(java.time.LocalDateTime.now().minusDays(2));
+        when(orderMapper.selectVOById(ORDER_ID)).thenReturn(source);
+
+        InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
+
+        assertThat(vo.getId()).isEqualTo(ORDER_ID);
+        assertThat(vo.getReviewEditable()).isTrue();
+        verify(orderMapper, never()).selectByUserId(anyLong(), anyInt(), anyInt());
+        verify(orderMapper, never()).selectByInterpreterId(anyLong(), anyInt(), anyInt());
+    }
+
+    @Test
+    @DisplayName("非订单当事人查看详情被拒绝")
+    void strangerCannotViewDetail() {
+        when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.ACCEPTED));
+
+        assertThatThrownBy(() -> interpreterService.getOrderDetail(ORDER_ID, 999L))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.FORBIDDEN);
+
+        verify(orderMapper, never()).selectVOById(anyLong());
     }
 
     private InterpreterProfile profileWithContact() {
@@ -128,8 +158,7 @@ class InterpreterContactVisibilityTest {
         void pendingOrderHidesContact() {
             BizOrder order = orderWithStatus(OrderStatus.PENDING);
             when(orderMapper.selectById(ORDER_ID)).thenReturn(order);
-            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
-                    .thenReturn(List.of(baseVo()));
+            when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
 
             InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
 
@@ -143,8 +172,7 @@ class InterpreterContactVisibilityTest {
         void acceptedOrderRevealsContact() {
             BizOrder order = orderWithStatus(OrderStatus.ACCEPTED);
             when(orderMapper.selectById(ORDER_ID)).thenReturn(order);
-            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
-                    .thenReturn(List.of(baseVo()));
+            when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
             when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(profileWithContact());
 
             InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
@@ -158,8 +186,7 @@ class InterpreterContactVisibilityTest {
         void inProgressAndCompletedRevealContact() {
             for (int status : new int[]{OrderStatus.IN_PROGRESS, OrderStatus.COMPLETED}) {
                 when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(status));
-                when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
-                        .thenReturn(List.of(baseVo()));
+                when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
                 when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(profileWithContact());
 
                 InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
@@ -174,8 +201,7 @@ class InterpreterContactVisibilityTest {
         void cancelledOrderHidesContact() {
             BizOrder order = orderWithStatus(OrderStatus.CANCELLED);
             when(orderMapper.selectById(ORDER_ID)).thenReturn(order);
-            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
-                    .thenReturn(List.of(baseVo()));
+            when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
 
             InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
 
@@ -188,8 +214,7 @@ class InterpreterContactVisibilityTest {
         void interpreterSideAlsoGatedByStatus() {
             BizOrder order = orderWithStatus(OrderStatus.ACCEPTED);
             when(orderMapper.selectById(ORDER_ID)).thenReturn(order);
-            when(orderMapper.selectByInterpreterId(anyLong(), anyInt(), anyInt()))
-                    .thenReturn(List.of(baseVo()));
+            when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
             when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(profileWithContact());
 
             InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, INTERPRETER_ID);
@@ -202,8 +227,7 @@ class InterpreterContactVisibilityTest {
         void missingProfileDoesNotThrow() {
             BizOrder order = orderWithStatus(OrderStatus.ACCEPTED);
             when(orderMapper.selectById(ORDER_ID)).thenReturn(order);
-            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
-                    .thenReturn(List.of(baseVo()));
+            when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
             when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(null);
 
             InterpreterOrderVO vo = interpreterService.getOrderDetail(ORDER_ID, TOURIST_ID);
@@ -220,8 +244,7 @@ class InterpreterContactVisibilityTest {
             user.setId(INTERPRETER_ID);
             user.setPhone("13900000026");
             when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.ACCEPTED));
-            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
-                    .thenReturn(List.of(baseVo()));
+            when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
             when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(placeholder);
             when(sysUserMapper.selectById(INTERPRETER_ID)).thenReturn(user);
 
@@ -239,8 +262,7 @@ class InterpreterContactVisibilityTest {
             user.setId(INTERPRETER_ID);
             user.setPhone("00000000000");
             when(orderMapper.selectById(ORDER_ID)).thenReturn(orderWithStatus(OrderStatus.ACCEPTED));
-            when(orderMapper.selectByUserId(anyLong(), anyInt(), anyInt()))
-                    .thenReturn(List.of(baseVo()));
+            when(orderMapper.selectVOById(ORDER_ID)).thenReturn(baseVo());
             when(profileMapper.selectByUserId(INTERPRETER_ID)).thenReturn(placeholder);
             when(sysUserMapper.selectById(INTERPRETER_ID)).thenReturn(user);
 

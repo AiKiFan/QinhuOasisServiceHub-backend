@@ -586,17 +586,11 @@ public class InterpreterServiceImpl implements InterpreterService {
         if (!isUser && !isInterpreter) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        // 使用 selectByUserId 或 selectByInterpreterId 获取完整 VO（含关联信息）
-        List<InterpreterOrderVO> list;
-        if (isUser) {
-            list = orderMapper.selectByUserId(userId, 0, 100);
-        } else {
-            list = orderMapper.selectByInterpreterId(userId, 0, 100);
+        // 按订单 ID 单条查询完整 VO（含关联信息），不再从最近 100 单列表中过滤
+        InterpreterOrderVO vo = orderMapper.selectVOById(orderId);
+        if (vo == null) {
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
-        InterpreterOrderVO vo = list.stream()
-                .filter(item -> item.getId().equals(orderId))
-                .findFirst()
-                .orElseThrow(() -> new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND)));
 
         fillInterpreterContact(vo, order);
         fillReviewEditable(vo);

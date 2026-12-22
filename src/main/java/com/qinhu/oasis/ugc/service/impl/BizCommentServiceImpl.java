@@ -82,7 +82,9 @@ public class BizCommentServiceImpl implements BizCommentService {
             comment.setImages(req.getImages() != null ? JSONUtil.toJsonStr(req.getImages()) : null);
             comment.setParentId(resolveRootParentId(req));
             comment.setReplyToUserId(req.getReplyToUserId());
-            comment.setOrderId(req.getOrderId());
+            // 仅译员评价通过订单绑定 order_id（createInterpreterReview 单独处理）；
+            // 餐厅/攻略/车位等评论一律不写，避免占用 uk_order_id 阻断该订单的真实译员评价
+            comment.setOrderId(null);
             comment.setStatus(COMMENT_STATUS_NORMAL);
             bizCommentMapper.insert(comment);
         } else {

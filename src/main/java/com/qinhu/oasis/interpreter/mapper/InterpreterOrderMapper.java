@@ -32,6 +32,15 @@ public interface InterpreterOrderMapper {
     BizOrder selectById(Long id);
 
     /**
+     * 按订单 ID 查询完整 VO（含 profileId、isCommented、reviewCreateTime 等），用于订单详情
+     * <p>直接按主键单条查询，不受列表分页窗口（如最近 100 单）限制。</p>
+     *
+     * @param orderId 订单 ID
+     * @return 订单 VO，不存在或非译员订单时返回 null
+     */
+    InterpreterOrderVO selectVOById(@Param("orderId") Long orderId);
+
+    /**
      * 分页查询用户（游客侧）翻译服务订单列表
      *
      * @param userId 游客用户 ID
