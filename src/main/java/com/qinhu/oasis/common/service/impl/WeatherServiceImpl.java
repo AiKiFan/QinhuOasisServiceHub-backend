@@ -3,6 +3,9 @@ package com.qinhu.oasis.common.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qinhu.oasis.common.dto.WeatherVO;
+import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.common.service.WeatherService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +13,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.io.InputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -20,13 +26,18 @@ import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPInputStream;
 
 /**
  * 天气服务实现 - 升级为和风天气 EdDSA JWT 鉴权模式
@@ -45,6 +56,16 @@ public class WeatherServiceImpl implements WeatherService {
     private static final long CACHE_TTL_MINUTES = 30;
     private static final long LAST_CACHE_TTL_HOURS = 24;
 
+    private static final String SOURCE_LIVE = "live";
+    private static final String SOURCE_CACHE_24H = "cache24h";
+    private static final String SOURCE_MOCK = "mock";
+    private static final int COORDINATE_SCALE = 2;
+
+    /** 复用的 HttpClient 单例，避免每次请求重复创建连接池 */
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(8))
+            .build();
+
     // ── 从 application.yml 读取新配置 ───────────────────────
     @Value("${third-party.hefeng-weather.base-url}")
     private String baseUrl;
@@ -60,10 +81,14 @@ public class WeatherServiceImpl implements WeatherService {
 
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
+    private final I18nUtil i18nUtil;
 
     @Override
     public WeatherVO getWeather(double lon, double lat) {
-        String location = lon + "," + lat;
+        validateCoordinates(lon, lat);
+        double normalizedLon = normalizeCoordinate(lon);
+        double normalizedLat = normalizeCoordinate(lat);
+        String location = formatLocation(normalizedLon, normalizedLat);
         String cacheKey = CACHE_KEY_PREFIX + location;
         String lastCacheKey = LAST_CACHE_KEY_PREFIX + location;
 
@@ -72,7 +97,7 @@ public class WeatherServiceImpl implements WeatherService {
             String cached = stringRedisTemplate.opsForValue().get(cacheKey);
             if (cached != null) {
                 log.debug("[Weather] Redis cache hit: {}", cacheKey);
-                return objectMapper.readValue(cached, WeatherVO.class);
+                return markLive(objectMapper.readValue(cached, WeatherVO.class));
             }
         } catch (Exception e) {
             log.warn("[Weather] Redis read failed: {}", e.getMessage());
@@ -80,7 +105,7 @@ public class WeatherServiceImpl implements WeatherService {
 
         // 2. 缓存未命中时调用外部 API；成功后同时刷新实时缓存和 24 小时真实数据兜底。
         try {
-            WeatherVO vo = fetchFromApi(lon, lat);
+            WeatherVO vo = fetchFromApi(normalizedLon, normalizedLat);
             try {
                 String json = objectMapper.writeValueAsString(vo);
                 stringRedisTemplate.opsForValue().set(cacheKey, json, CACHE_TTL_MINUTES, TimeUnit.MINUTES);
@@ -92,12 +117,12 @@ public class WeatherServiceImpl implements WeatherService {
         } catch (Exception e) {
             log.error("[Weather] API error for location={}, attempting 24-hour cached fallback. Error: {}", location, e.getMessage());
 
-            // 3. API 失败时返回最近 24 小时内的真实天气数据。
+            // 3. API 失败时返回最近 24 小时内的真实天气数据，仅标记内存副本，不写回缓存。
             try {
                 String lastCached = stringRedisTemplate.opsForValue().get(lastCacheKey);
                 if (lastCached != null) {
                     log.warn("[Weather] Returning 24-hour cached fallback: {}", lastCacheKey);
-                    return objectMapper.readValue(lastCached, WeatherVO.class);
+                    return markDegraded(objectMapper.readValue(lastCached, WeatherVO.class), SOURCE_CACHE_24H);
                 }
             } catch (Exception cacheException) {
                 log.warn("[Weather] Fallback cache read failed: {}", cacheException.getMessage());
@@ -106,6 +131,62 @@ public class WeatherServiceImpl implements WeatherService {
             // 4. Redis 同样不可用或没有成功天气快照时，才返回固定 Mock 数据。
             return buildMockWeather();
         }
+    }
+
+    /**
+     * 校验经纬度是否为有限数并处于合法范围内。
+     */
+    public static boolean isValidCoordinates(double lon, double lat) {
+        return Double.isFinite(lon) && Double.isFinite(lat)
+                && lon >= -180 && lon <= 180
+                && lat >= -90 && lat <= 90;
+    }
+
+    /**
+     * 将坐标量化到固定小数位（2 位，约 1km 粒度），同时处理负数和 -0.0。
+     */
+    public static double normalizeCoordinate(double value) {
+        if (!Double.isFinite(value)) {
+            throw new IllegalArgumentException("坐标必须为有限数");
+        }
+        double rounded = BigDecimal.valueOf(value)
+                .setScale(COORDINATE_SCALE, RoundingMode.HALF_UP)
+                .doubleValue();
+        return rounded == 0.0 ? 0.0 : rounded;
+    }
+
+    /**
+     * 生成固定格式的规范化坐标，统一用于外部请求和 Redis key。
+     */
+    public static String formatLocation(double lon, double lat) {
+        return String.format(Locale.ROOT, "%.2f,%.2f",
+                normalizeCoordinate(lon), normalizeCoordinate(lat));
+    }
+
+    private void validateCoordinates(double lon, double lat) {
+        if (!isValidCoordinates(lon, lat)) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg("weather.coordinate.invalid"));
+        }
+    }
+
+    private WeatherVO markLive(WeatherVO vo) {
+        vo.setStale(false);
+        vo.setSource(SOURCE_LIVE);
+        if (vo.getFetchedAt() == null || vo.getFetchedAt().isBlank()) {
+            vo.setFetchedAt(vo.getObsTime() != null && !vo.getObsTime().isBlank()
+                    ? vo.getObsTime() : Instant.now().toString());
+        }
+        return vo;
+    }
+
+    private WeatherVO markDegraded(WeatherVO vo, String source) {
+        vo.setStale(true);
+        vo.setSource(source);
+        if (vo.getFetchedAt() == null || vo.getFetchedAt().isBlank()) {
+            vo.setFetchedAt(vo.getObsTime() != null && !vo.getObsTime().isBlank()
+                    ? vo.getObsTime() : Instant.now().toString());
+        }
+        return vo;
     }
 
     /**
@@ -148,13 +229,9 @@ public class WeatherServiceImpl implements WeatherService {
     }
 
     private WeatherVO fetchFromApi(double lon, double lat) throws Exception {
-        String location = lon + "," + lat;
+        String location = formatLocation(lon, lat);
         // 生成 Token
         String token = generateQWeatherToken();
-
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(8))
-                .build();
 
         // 注意：URL 绝对不能再带 &key=
         String nowUrl = baseUrl + "/weather/now?location=" + location;
@@ -173,23 +250,41 @@ public class WeatherServiceImpl implements WeatherService {
                 .timeout(Duration.ofSeconds(10))
                 .GET().build();
 
+        // 实时与三日预报并发请求，任一失败都由外层统一进入降级流程
+        CompletableFuture<HttpResponse<InputStream>> nowFuture = HTTP_CLIENT.sendAsync(
+                nowReq, HttpResponse.BodyHandlers.ofInputStream());
+        CompletableFuture<HttpResponse<InputStream>> forecastFuture = HTTP_CLIENT.sendAsync(
+                forecastReq, HttpResponse.BodyHandlers.ofInputStream());
+
+        try {
+            CompletableFuture.allOf(nowFuture, forecastFuture).join();
+        } catch (CompletionException e) {
+            nowFuture.cancel(true);
+            forecastFuture.cancel(true);
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new Exception("和风天气请求失败: " + cause.getMessage(), cause);
+        }
+
         // 获取并解压响应
-        String nowBody = decompressGzip(client.send(nowReq, HttpResponse.BodyHandlers.ofInputStream()));
-        String forecastBody = decompressGzip(client.send(forecastReq, HttpResponse.BodyHandlers.ofInputStream()));
+        String nowBody = decompressGzip(nowFuture.join());
+        String forecastBody = decompressGzip(forecastFuture.join());
 
         log.debug("[Weather] API Success. Now: {}, Forecast: {}", nowBody, forecastBody);
         return parseResponse(nowBody, forecastBody);
     }
 
-    private String decompressGzip(HttpResponse<java.io.InputStream> response) throws Exception {
+    private String decompressGzip(HttpResponse<InputStream> response) throws Exception {
         String contentEncoding = response.headers().firstValue("Content-Encoding").orElse("");
-        try (java.io.InputStream is = response.body()) {
+        try (InputStream is = response.body()) {
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new RuntimeException("和风接口 HTTP 错误: " + response.statusCode());
+            }
             if ("gzip".equalsIgnoreCase(contentEncoding)) {
-                try (java.util.zip.GZIPInputStream gis = new java.util.zip.GZIPInputStream(is)) {
-                    return new String(gis.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                try (GZIPInputStream gis = new GZIPInputStream(is)) {
+                    return new String(gis.readAllBytes(), StandardCharsets.UTF_8);
                 }
             }
-            return new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
@@ -200,20 +295,21 @@ public class WeatherServiceImpl implements WeatherService {
         if (!"200".equals(nowRoot.path("code").asText())) {
             throw new RuntimeException("和风接口错误: " + nowBody);
         }
+        if (!"200".equals(forecastRoot.path("code").asText())) {
+            throw new RuntimeException("和风预报接口错误: " + forecastBody);
+        }
 
         JsonNode now = nowRoot.path("now");
         List<WeatherVO.DailyForecast> forecastList = new ArrayList<>();
 
-        if ("200".equals(forecastRoot.path("code").asText())) {
-            for (JsonNode day : forecastRoot.path("daily")) {
-                forecastList.add(WeatherVO.DailyForecast.builder()
-                        .date(day.path("fxDate").asText())
-                        .tempMax(day.path("tempMax").asText())
-                        .tempMin(day.path("tempMin").asText())
-                        .icon(day.path("iconDay").asText())
-                        .text(day.path("textDay").asText())
-                        .build());
-            }
+        for (JsonNode day : forecastRoot.path("daily")) {
+            forecastList.add(WeatherVO.DailyForecast.builder()
+                    .date(day.path("fxDate").asText())
+                    .tempMax(day.path("tempMax").asText())
+                    .tempMin(day.path("tempMin").asText())
+                    .icon(day.path("iconDay").asText())
+                    .text(day.path("textDay").asText())
+                    .build());
         }
 
         return WeatherVO.builder()
@@ -226,6 +322,9 @@ public class WeatherServiceImpl implements WeatherService {
                 .humidity(now.path("humidity").asText())
                 .obsTime(now.path("obsTime").asText())
                 .forecast(forecastList)
+                .stale(false)
+                .source(SOURCE_LIVE)
+                .fetchedAt(Instant.now().toString())
                 .build();
     }
 
@@ -243,6 +342,9 @@ public class WeatherServiceImpl implements WeatherService {
                 .windDir("南风").windScale("3").humidity("50")
                 .obsTime(java.time.LocalDateTime.now().toString())
                 .forecast(mockForecast)
+                .stale(true)
+                .source(SOURCE_MOCK)
+                .fetchedAt(Instant.now().toString())
                 .build();
     }
 }

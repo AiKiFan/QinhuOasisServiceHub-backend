@@ -51,6 +51,17 @@ public class WeatherVO {
     /** 未来3天预报列表 */
     private List<DailyForecast> forecast;
 
+    // ── 数据来源与降级元信息 ──────────────────────────────────
+
+    /** 是否为降级数据（24小时快照或 Mock） */
+    private Boolean stale;
+
+    /** 数据来源：live（实时）/ cache24h（24小时快照）/ mock（固定兜底） */
+    private String source;
+
+    /** 本次数据实际获取时间（ISO 8601） */
+    private String fetchedAt;
+
     // ── 内部类 ────────────────────────────────────────────────
 
     /**
