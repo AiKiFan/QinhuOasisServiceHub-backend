@@ -7,6 +7,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.i18n.LocaleContextHolder;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.feedback.dto.CreateFeedbackReq;
 import com.qinhu.oasis.feedback.dto.FeedbackVO;
 import com.qinhu.oasis.feedback.dto.ReplyFeedbackReq;
@@ -75,21 +76,24 @@ public class FeedbackServiceImpl implements FeedbackService {
 
     @Override
     public PageResult<FeedbackVO> adminListFeedback(Integer status, Integer feedbackType, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = feedbackMapper.countAdminPage(status, feedbackType);
-        List<FeedbackVO> list = feedbackMapper.selectAdminPage(status, feedbackType, offset, size);
+        List<FeedbackVO> list = feedbackMapper.selectAdminPage(status, feedbackType, offset, safeSize);
         return PageResult.of(total, list);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void adminReply(Long feedbackId, ReplyFeedbackReq req, Long adminId) {
-        FeedbackVO existing = feedbackMapper.selectById(feedbackId);
+        SysFeedback existing = feedbackMapper.selectByIdForUpdate(feedbackId);
         if (existing == null) {
             throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
-        if (existing.getStatus() == FeedbackStatus.RESOLVED || existing.getStatus() == FeedbackStatus.CLOSED) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        Integer status = existing.getStatus();
+        if (status != null && (status == FeedbackStatus.RESOLVED || status == FeedbackStatus.CLOSED)) {
+            throw new BizException(ResultCode.FEEDBACK_STATUS_INVALID,
+                    i18nUtil.msg(ResultCode.FEEDBACK_STATUS_INVALID));
         }
 
         // 追加管理员回复（根据语言环境拼接身份标签）
@@ -106,9 +110,10 @@ public class FeedbackServiceImpl implements FeedbackService {
 
     @Override
     public PageResult<FeedbackVO> getMyFeedbackList(Long userId, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = feedbackMapper.countByUserId(userId);
-        List<FeedbackVO> list = feedbackMapper.selectByUserIdPage(userId, offset, size);
+        List<FeedbackVO> list = feedbackMapper.selectByUserIdPage(userId, offset, safeSize);
         return PageResult.of(total, list);
     }
 
@@ -122,12 +127,13 @@ public class FeedbackServiceImpl implements FeedbackService {
     public FeedbackVO updateFeedback(Long feedbackId, UpdateFeedbackReq req, Long userId) {
         FeedbackVO existing = requireOwned(feedbackId, userId);
         if (existing.getStatus() == null || existing.getStatus() != FeedbackStatus.PENDING) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+            throw new BizException(ResultCode.FEEDBACK_STATUS_INVALID,
+                    i18nUtil.msg(ResultCode.FEEDBACK_STATUS_INVALID));
         }
-        // 如果前端未提供图片列表，保留原有图片（避免误删）
+        // 前端未提供 images（null）时保留旧图；显式传空列表表示清空图片
         String images = existing.getImages();
-        if (req.getImages() != null && !req.getImages().isEmpty()) {
-            images = JSONUtil.toJsonStr(req.getImages());
+        if (req.getImages() != null) {
+            images = req.getImages().isEmpty() ? null : JSONUtil.toJsonStr(req.getImages());
         }
         feedbackMapper.updateUserFields(feedbackId, req.getTitle(), req.getContent(), images, req.getContact());
         log.info("Feedback updated by user: id={}, userId={}", feedbackId, userId);
@@ -137,12 +143,17 @@ public class FeedbackServiceImpl implements FeedbackService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void appendUserReply(Long feedbackId, AppendReplyReq req, Long userId) {
-        FeedbackVO existing = requireOwned(feedbackId, userId);
-        if (existing.getStatus() == null || existing.getStatus() != FeedbackStatus.PROCESSING) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+        requireOwned(feedbackId, userId);
+        SysFeedback locked = feedbackMapper.selectByIdForUpdate(feedbackId);
+        if (locked == null) {
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
-        // 追加用户回复（根据语言环境拼接身份标签）
-        String prev = existing.getReplyContent() == null ? "" : existing.getReplyContent();
+        if (locked.getStatus() == null || locked.getStatus() != FeedbackStatus.PROCESSING) {
+            throw new BizException(ResultCode.FEEDBACK_STATUS_INVALID,
+                    i18nUtil.msg(ResultCode.FEEDBACK_STATUS_INVALID));
+        }
+        // 在行锁内读取最新回复内容并追加用户回复（根据语言环境拼接身份标签）
+        String prev = locked.getReplyContent() == null ? "" : locked.getReplyContent();
         String separator = prev.isEmpty() ? "" : "\n---\n";
         String timestamp = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
         // 根据语言环境获取 [用户] 或 [User]
@@ -158,7 +169,8 @@ public class FeedbackServiceImpl implements FeedbackService {
         FeedbackVO existing = requireOwned(feedbackId, userId);
         Integer status = existing.getStatus();
         if (status == null || (status != FeedbackStatus.PENDING && status != FeedbackStatus.PROCESSING)) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+            throw new BizException(ResultCode.FEEDBACK_STATUS_INVALID,
+                    i18nUtil.msg(ResultCode.FEEDBACK_STATUS_INVALID));
         }
         feedbackMapper.updateStatus(feedbackId, FeedbackStatus.CLOSED);
         log.info("Feedback closed by user: id={}, userId={}", feedbackId, userId);
@@ -169,7 +181,8 @@ public class FeedbackServiceImpl implements FeedbackService {
     public void resolveFeedback(Long feedbackId, Long userId) {
         FeedbackVO existing = requireOwned(feedbackId, userId);
         if (existing.getStatus() == null || existing.getStatus() != FeedbackStatus.PROCESSING) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
+            throw new BizException(ResultCode.FEEDBACK_STATUS_INVALID,
+                    i18nUtil.msg(ResultCode.FEEDBACK_STATUS_INVALID));
         }
         feedbackMapper.updateStatus(feedbackId, FeedbackStatus.RESOLVED);
         log.info("Feedback resolved by user: id={}, userId={}", feedbackId, userId);

@@ -11,7 +11,7 @@
     <!-- 恢复软删除的收藏记录（重新收藏时复用 -->
     <update id="restore">
         UPDATE biz_user_favorite
-        SET deleted = 0, folder_id = #{folderId}, create_time = NOW()
+        SET deleted = 0, folder_id = NULL, create_time = NOW()
         WHERE user_id = #{userId} AND target_type = #{targetType} AND target_id = #{targetId} AND deleted = 1
     </update>
 
@@ -42,6 +42,18 @@
         SELECT target_id FROM biz_user_favorite
         WHERE user_id = #{userId} AND target_type = #{targetType} AND deleted = 0
         ORDER BY create_time DESC
+    </select>
+
+<select id="selectPageByUserAndType" resultType="long">
+        SELECT target_id FROM biz_user_favorite
+        WHERE user_id = #{userId} AND target_type = #{targetType} AND deleted = 0
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countByUserAndType" resultType="long">
+        SELECT COUNT(*) FROM biz_user_favorite
+        WHERE user_id = #{userId} AND target_type = #{targetType} AND deleted = 0
     </select>
 
 </mapper>

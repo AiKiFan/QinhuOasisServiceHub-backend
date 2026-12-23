@@ -29,4 +29,18 @@
         WHERE id = #{id}
     </update>
 
+<!-- 停车订单条件结算：写回结束时间与金额，仅允许未完成的停车订单更新 -->
+    <update id="settleParkingOrder">
+        UPDATE biz_order
+        SET status = 3,
+            end_time = #{endTime},
+            total_amount = #{totalAmount},
+            paid_amount = #{paidAmount},
+            update_time = NOW()
+        WHERE id = #{id}
+          AND order_type = 2
+          AND status IN (0, 1, 2)
+          AND deleted = 0
+    </update>
+
 </mapper>

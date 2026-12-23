@@ -93,6 +93,15 @@ public interface UgcPostMapper {
 
     int decrementCommentCount(@Param("id") Long id);
 
+    /**
+     * 评论数按指定数量扣减（使用 GREATEST 防止出现负数）
+     *
+     * @param id    攻略 ID
+     * @param delta 扣减数量
+     * @return 影响行数
+     */
+    int decrementCommentCountBy(@Param("id") Long id, @Param("delta") int delta);
+
     /** 查询所有有图片的 UGC 帖子（用于图片清理） */
     List<UgcPost> selectAllForCleanup();
 

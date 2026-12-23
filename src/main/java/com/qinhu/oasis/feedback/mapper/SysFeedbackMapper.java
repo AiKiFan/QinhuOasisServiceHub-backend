@@ -32,6 +32,14 @@ public interface SysFeedbackMapper {
     FeedbackVO selectById(Long id);
 
     /**
+     * 根据 ID 查询并锁定投诉建议行（FOR UPDATE），用于串行化回复追加，避免并发覆盖
+     *
+     * @param id 记录 ID
+     * @return 实体，不存在时返回 null
+     */
+    SysFeedback selectByIdForUpdate(Long id);
+
+    /**
      * 管理员分页查询投诉建议列表（可按状态和类型筛选）
      *
      * @param status       状态筛选（null=全部）

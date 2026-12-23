@@ -28,6 +28,17 @@
         <if test="category != null and category != ''">
             AND category = #{category}
         </if>
+        <if test="keyword != null and keyword != ''">
+            AND (
+                name LIKE CONCAT('%', #{keyword}, '%')
+                OR name_en LIKE CONCAT('%', #{keyword}, '%')
+                OR address LIKE CONCAT('%', #{keyword}, '%')
+                OR category LIKE CONCAT('%', #{keyword}, '%')
+                <if test="categoryKeyword != null and categoryKeyword != ''">
+                    OR category LIKE CONCAT('%', #{categoryKeyword}, '%')
+                </if>
+            )
+        </if>
         ORDER BY sort_score DESC
         LIMIT #{offset}, #{size}
     </select>
@@ -37,6 +48,17 @@
         WHERE deleted = 0 AND status = 1
         <if test="category != null and category != ''">
             AND category = #{category}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (
+                name LIKE CONCAT('%', #{keyword}, '%')
+                OR name_en LIKE CONCAT('%', #{keyword}, '%')
+                OR address LIKE CONCAT('%', #{keyword}, '%')
+                OR category LIKE CONCAT('%', #{keyword}, '%')
+                <if test="categoryKeyword != null and categoryKeyword != ''">
+                    OR category LIKE CONCAT('%', #{categoryKeyword}, '%')
+                </if>
+            )
         </if>
     </select>
 

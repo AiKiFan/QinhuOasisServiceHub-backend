@@ -1,7 +1,10 @@
 package com.qinhu.oasis.common.controller;
 
 import com.qinhu.oasis.common.dto.WeatherVO;
+import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.Result;
+import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.common.service.WeatherService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,6 +35,7 @@ public class WeatherController {
     private static final double DEFAULT_LAT = 27.62;
 
     private final WeatherService weatherService;
+    private final I18nUtil i18nUtil;
 
     /**
      * 获取景区天气（实时 + 3日预报）
@@ -45,6 +49,18 @@ public class WeatherController {
     public Result<WeatherVO> getWeather(
             @RequestParam(defaultValue = "114.37") double lon,
             @RequestParam(defaultValue = "27.62") double lat) {
+        validateCoordinates(lon, lat);
         return Result.ok(weatherService.getWeather(lon, lat));
+    }
+
+    /**
+     * 校验经纬度：必须为有限数且处于合法地理范围。
+     */
+    private void validateCoordinates(double lon, double lat) {
+        if (!Double.isFinite(lon) || !Double.isFinite(lat)
+                || lon < -180 || lon > 180
+                || lat < -90 || lat > 90) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg("weather.coordinate.invalid"));
+        }
     }
 }

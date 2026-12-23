@@ -11,6 +11,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.i18n.LocaleContextHolder;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.common.security.LoginUser;
 import com.qinhu.oasis.ugc.dto.CreatePostReq;
 import com.qinhu.oasis.ugc.dto.PostDetailVO;
@@ -52,20 +53,32 @@ public class UgcPostServiceImpl implements UgcPostService {
 
     @Override
     public PageResult<PostListVO> listPosts(Integer postType, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = ugcPostMapper.countPage(postType);
-        List<PostListVO> list = ugcPostMapper.selectPage(postType, offset, size);
+        List<PostListVO> list = ugcPostMapper.selectPage(postType, offset, safeSize);
         list.forEach(this::fillDisplayTitle);
         return PageResult.of(total, list);
     }
 
     @Override
     public PostDetailVO getPostDetail(Long postId) {
-        PostDetailVO detail = ugcPostMapper.selectDetailById(postId);
+        PostDetailVO detail = buildPostDetail(postId);
         ensureCanView(detail);
         ugcPostMapper.incrementViewCount(postId);
         if (detail.getViewCount() != null) {
             detail.setViewCount(detail.getViewCount() + 1);
+        }
+        return detail;
+    }
+
+    /**
+     * 查询并组装详情，不校验可见性也不增加浏览量，供创建/编辑等内部场景复用。
+     */
+    private PostDetailVO buildPostDetail(Long postId) {
+        PostDetailVO detail = ugcPostMapper.selectDetailById(postId);
+        if (detail == null) {
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
         fillDisplayTitle(detail);
         return detail;
@@ -91,7 +104,7 @@ public class UgcPostServiceImpl implements UgcPostService {
         ugcPostMapper.insert(post);
         log.info("New post created: id={}, type={}, userId={}, status={}",
                 post.getId(), post.getPostType(), userId, post.getStatus());
-        return getPostDetail(post.getId());
+        return buildPostDetail(post.getId());
     }
 
     @Override
@@ -110,13 +123,14 @@ public class UgcPostServiceImpl implements UgcPostService {
         existing.setImages(req.getImages() == null ? null : JSONUtil.toJsonStr(req.getImages()));
         existing.setStatus(resolveUpdatedStatus(existing.getPostType(), existing.getStatus()));
         ugcPostMapper.updateByUserId(existing);
-        return getPostDetail(postId);
+        return buildPostDetail(postId);
     }
 
     public PageResult<PostListVO> listMyPosts(Long userId, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = ugcPostMapper.countMyPosts(userId);
-        List<PostListVO> list = ugcPostMapper.selectMyPosts(userId, offset, size);
+        List<PostListVO> list = ugcPostMapper.selectMyPosts(userId, offset, safeSize);
         list.forEach(this::fillDisplayTitle);
         return PageResult.of(total, list);
     }
@@ -135,9 +149,10 @@ public class UgcPostServiceImpl implements UgcPostService {
 
     @Override
     public PageResult<PostListVO> adminList(Integer postType, Integer status, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = ugcPostMapper.countAdminPage(postType, status);
-        List<PostListVO> list = ugcPostMapper.selectAdminPage(postType, status, offset, size);
+        List<PostListVO> list = ugcPostMapper.selectAdminPage(postType, status, offset, safeSize);
         list.forEach(this::fillDisplayTitle);
         return PageResult.of(total, list);
     }
@@ -146,7 +161,8 @@ public class UgcPostServiceImpl implements UgcPostService {
     public boolean adminPublish(Long postId) {
         UgcPost post = getPostOrThrow(postId);
         if (PostStatus.REVIEWING != post.getStatus() && PostStatus.TAKEN_DOWN != post.getStatus()) {
-            throw new BizException(ResultCode.FORBIDDEN, "当前状态不允许发布");
+            throw new BizException(ResultCode.POST_STATUS_INVALID,
+                    i18nUtil.msg(ResultCode.POST_STATUS_INVALID));
         }
         return ugcPostMapper.adminUpdateStatus(postId, PostStatus.PUBLISHED) > 0;
     }
@@ -155,7 +171,8 @@ public class UgcPostServiceImpl implements UgcPostService {
     public boolean adminTakeDown(Long postId) {
         UgcPost post = getPostOrThrow(postId);
         if (PostStatus.PUBLISHED != post.getStatus()) {
-            throw new BizException(ResultCode.FORBIDDEN, "当前状态不允许下架");
+            throw new BizException(ResultCode.POST_STATUS_INVALID,
+                    i18nUtil.msg(ResultCode.POST_STATUS_INVALID));
         }
         return ugcPostMapper.adminUpdateStatus(postId, PostStatus.TAKEN_DOWN) > 0;
     }
@@ -185,16 +202,20 @@ public class UgcPostServiceImpl implements UgcPostService {
         ensureCanView(detail);
         UgcLike existing = ugcLikeMapper.selectByUserAndTarget(userId, postId, LikeTargetType.POST);
         if (existing != null) {
-            ugcLikeMapper.delete(userId, postId, LikeTargetType.POST);
-            ugcPostMapper.decrementLikeCount(postId);
+            int deleted = ugcLikeMapper.delete(userId, postId, LikeTargetType.POST);
+            if (deleted > 0) {
+                ugcPostMapper.decrementLikeCount(postId);
+            }
             return false;
         }
         UgcLike like = new UgcLike();
         like.setUserId(userId);
         like.setTargetId(postId);
         like.setTargetType(LikeTargetType.POST);
-        ugcLikeMapper.insert(like);
-        ugcPostMapper.incrementLikeCount(postId);
+        int inserted = ugcLikeMapper.insertIgnore(like);
+        if (inserted > 0) {
+            ugcPostMapper.incrementLikeCount(postId);
+        }
         return true;
     }
 

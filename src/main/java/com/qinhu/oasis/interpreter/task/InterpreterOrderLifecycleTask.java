@@ -25,9 +25,24 @@ public class InterpreterOrderLifecycleTask {
             log.error("Invalid app.order.pending-timeout-hours: must be positive");
             return;
         }
-        int cancelled = interpreterService.autoCancelStalePendingOrders(pendingTimeoutHours);
-        int started = interpreterService.autoStartOrders();
-        int completed = interpreterService.autoCompleteOrders();
+        int cancelled = 0;
+        try {
+            cancelled = interpreterService.autoCancelStalePendingOrders(pendingTimeoutHours);
+        } catch (Exception e) {
+            log.error("[OrderLifecycle] autoCancelStalePendingOrders failed", e);
+        }
+        int started = 0;
+        try {
+            started = interpreterService.autoStartOrders();
+        } catch (Exception e) {
+            log.error("[OrderLifecycle] autoStartOrders failed", e);
+        }
+        int completed = 0;
+        try {
+            completed = interpreterService.autoCompleteOrders();
+        } catch (Exception e) {
+            log.error("[OrderLifecycle] autoCompleteOrders failed", e);
+        }
         if (cancelled + started + completed > 0) {
             log.info("Interpreter order lifecycle: cancelled={}, started={}, completed={}",
                     cancelled, started, completed);

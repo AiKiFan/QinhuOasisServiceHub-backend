@@ -39,22 +39,30 @@ public interface RestaurantMapper {
     /**
      * 分页查询餐厅列表（支持分类筛选）
      *
-     * @param category 分类名称，为空时查全部
-     * @param offset   分页偏移量
-     * @param size     每页条数
+     * @param category        分类名称，为空时查全部
+     * @param keyword         搜索关键词，为空时不过滤
+     * @param categoryKeyword 分类关键词（已完成中英文映射），为空时不过滤
+     * @param offset          分页偏移量
+     * @param size            每页条数
      * @return 餐厅列表
      */
     List<Restaurant> selectPage(@Param("category") String category,
+                                @Param("keyword") String keyword,
+                                @Param("categoryKeyword") String categoryKeyword,
                                 @Param("offset") int offset,
                                 @Param("size") int size);
 
     /**
-     * 统计符合分类条件的餐厅总数
+     * 统计符合分类与关键词条件的餐厅总数
      *
-     * @param category 分类名称，为空时统计全部
+     * @param category        分类名称，为空时统计全部
+     * @param keyword         搜索关键词，为空时不过滤
+     * @param categoryKeyword 分类关键词（已完成中英文映射）
      * @return 总数
      */
-    long countByCategory(@Param("category") String category);
+    long countByCategory(@Param("category") String category,
+                         @Param("keyword") String keyword,
+                         @Param("categoryKeyword") String categoryKeyword);
 
     /**
      * 管理员分页查询餐厅列表（支持关键词搜索）

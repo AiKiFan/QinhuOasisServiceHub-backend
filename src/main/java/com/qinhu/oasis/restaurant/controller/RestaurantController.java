@@ -35,6 +35,7 @@ public class RestaurantController {
      * 餐厅列表（支持按分类筛选 + 分页）
      *
      * @param category 分类名称，不传则查全部
+     * @param keyword  搜索关键词（餐厅名/英文名/分类/地址），可选
      * @param page     页码，默认 1
      * @param size     每页条数，默认 10
      * @return 分页结果
@@ -42,9 +43,10 @@ public class RestaurantController {
     @GetMapping
     public Result<PageResult<RestaurantListVO>> list(
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return Result.ok(restaurantService.listRestaurants(category, page, size));
+        return Result.ok(restaurantService.listRestaurants(category, keyword, page, size));
     }
 
     /**

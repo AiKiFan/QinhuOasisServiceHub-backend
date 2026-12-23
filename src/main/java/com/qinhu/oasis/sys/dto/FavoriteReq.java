@@ -1,5 +1,7 @@
 package com.qinhu.oasis.sys.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 /**
@@ -11,10 +13,10 @@ import lombok.Data;
 @Data
 public class FavoriteReq {
 
-    /** 收藏对象类型：restaurant/interpreter/scenic */
+    /** 收藏对象类型：restaurant/interpreter/scenic/travel_guide */
+    @NotBlank
     private String targetType;
     /** 收藏对象ID */
+    @NotNull
     private Long targetId;
-    /** 收藏夹ID（可选） */
-    private Long folderId;
 }

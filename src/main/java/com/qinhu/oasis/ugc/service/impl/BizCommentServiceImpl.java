@@ -10,6 +10,7 @@ import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
 import com.qinhu.oasis.interpreter.mapper.InterpreterProfileMapper;
 import com.qinhu.oasis.interpreter.service.impl.InterpreterScoreService;
@@ -363,9 +364,10 @@ public class BizCommentServiceImpl implements BizCommentService {
         if (targetType == null) {
             throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
         }
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = bizCommentMapper.countByTarget(targetId, targetType);
-        List<CommentVO> list = bizCommentMapper.selectByTarget(targetId, targetType, offset, size);
+        List<CommentVO> list = bizCommentMapper.selectByTarget(targetId, targetType, offset, safeSize);
         if ((CommentTargetType.POST == targetType || CommentTargetType.INTERPRETER == targetType)
                 && !list.isEmpty()) {
             List<Long> rootIds = list.stream().map(CommentVO::getId).toList();
@@ -409,12 +411,13 @@ public class BizCommentServiceImpl implements BizCommentService {
         if (comment == null || !userId.equals(comment.getUserId())) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
+        int removedReplies = 0;
         if (comment.getParentId() == null) {
-            bizCommentMapper.deleteRepliesByParent(commentId, userId);
+            removedReplies = bizCommentMapper.deleteRepliesByParent(commentId, userId);
         }
         if (bizCommentMapper.softDeleteByUser(commentId, userId) <= 0) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        ugcPostMapper.decrementCommentCount(comment.getTargetId());
+        ugcPostMapper.decrementCommentCountBy(comment.getTargetId(), 1 + removedReplies);
     }
 }

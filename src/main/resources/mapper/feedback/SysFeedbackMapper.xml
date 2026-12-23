@@ -25,6 +25,11 @@
         WHERE f.id = #{id}
     </select>
 
+    <!-- 行锁查询：串行化同一反馈的回复追加，避免并发读旧内容后覆盖 -->
+    <select id="selectByIdForUpdate" resultType="com.qinhu.oasis.feedback.entity.SysFeedback">
+        SELECT * FROM sys_feedback WHERE id = #{id} FOR UPDATE
+    </select>
+
     <!-- 管理员分页查询，可按状态和类型筛选 -->
     <select id="selectAdminPage" resultType="com.qinhu.oasis.feedback.dto.FeedbackVO">
         SELECT f.id, f.user_id,

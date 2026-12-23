@@ -2,8 +2,11 @@ package com.qinhu.oasis.common.constant;
 
 /**
  * 订单状态常量
- * <p>译员订单：PENDING → WAITING_SERVICE → IN_PROGRESS → COMPLETED；
- * 待接单可直接取消，接单六小时内可直接取消，之后经 CANCEL_PENDING 协商取消。</p>
+ * <p>译员订单主流程：PENDING → WAITING_SERVICE → IN_PROGRESS → COMPLETED。
+ * 待接单超时或到达服务开始时间自动取消；待服务订单距服务开始不少于 12 小时时双方可直接取消，
+ * 不足 12 小时或服务中时需进入 CANCEL_PENDING 协商，对方同意后转 CANCELLED，拒绝或撤回恢复 prevStatus；
+ * 已完成订单不再允许新发起取消，存量 prevStatus=COMPLETED 的 CANCEL_PENDING 仍兼容响应与撤回。
+ * 到达服务开始时间自动进入 IN_PROGRESS，超过结束时间自动完成。</p>
  * <p>退款状态 5/6 为预留值；停车订单仍复用 0 至 4 状态。</p>
  *
  * @author AiKiFan

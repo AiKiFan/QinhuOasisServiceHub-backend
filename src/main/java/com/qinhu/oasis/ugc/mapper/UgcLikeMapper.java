@@ -32,6 +32,14 @@ public interface UgcLikeMapper {
     int insert(UgcLike like);
 
     /**
+     * 插入点赞记录（依赖唯一索引 uk_user_target 做幂等，重复时返回 0）
+     *
+     * @param like 点赞实体
+     * @return 影响行数，0 表示已存在有效点赞记录
+     */
+    int insertIgnore(UgcLike like);
+
+    /**
      * 删除点赞记录（取消点赞）
      *
      * @param userId     用户 ID

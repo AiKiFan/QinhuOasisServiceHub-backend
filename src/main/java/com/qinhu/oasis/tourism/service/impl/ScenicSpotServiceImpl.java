@@ -4,6 +4,7 @@ import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.tourism.dto.ScenicSpotDetailVO;
 import com.qinhu.oasis.tourism.dto.ScenicSpotListVO;
 import com.qinhu.oasis.tourism.entity.ScenicSpot;
@@ -31,17 +32,21 @@ public class ScenicSpotServiceImpl implements ScenicSpotService {
     private final I18nUtil i18nUtil;
 
     @Override
-    public List<ScenicSpotListVO> getScenicSpotList(int page, int size) {
-        int offset = (page - 1) * size;
-        List<ScenicSpot> spots = scenicSpotMapper.selectPage(offset, size);
-        return spots.stream().map(this::toListVO).collect(Collectors.toList());
+    public PageResult<ScenicSpotListVO> getScenicSpotList(String keyword, int page, int size) {
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
+        String kw = (keyword != null && !keyword.isBlank()) ? keyword.trim() : null;
+        long total = scenicSpotMapper.countAll(kw);
+        List<ScenicSpot> spots = scenicSpotMapper.selectPage(kw, offset, safeSize);
+        List<ScenicSpotListVO> list = spots.stream().map(this::toListVO).collect(Collectors.toList());
+        return PageResult.of(total, list);
     }
 
     @Override
     public ScenicSpotDetailVO getScenicSpotDetail(Long id) {
         ScenicSpot spot = scenicSpotMapper.selectById(id);
         if (spot == null) {
-            throw new RuntimeException("景点不存在");
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
         return toDetailVO(spot);
     }
@@ -59,14 +64,16 @@ public class ScenicSpotServiceImpl implements ScenicSpotService {
 
     @Override
     public PageResult<ScenicSpot> adminList(String keyword, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = scenicSpotMapper.countAdminPage(keyword);
-        List<ScenicSpot> list = scenicSpotMapper.selectAdminPage(keyword, offset, size);
+        List<ScenicSpot> list = scenicSpotMapper.selectAdminPage(keyword, offset, safeSize);
         return PageResult.of(total, list);
     }
 
     @Override
     public ScenicSpot adminCreate(ScenicSpot scenicSpot) {
+        validateScenicSpot(scenicSpot);
         if (scenicSpot.getStatus() == null) {
             scenicSpot.setStatus(1);
         }
@@ -85,13 +92,14 @@ public class ScenicSpotServiceImpl implements ScenicSpotService {
 
     @Override
     public ScenicSpot adminUpdate(ScenicSpot incoming) {
-        if (incoming.getId() == null) {
-            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        if (incoming == null || incoming.getId() == null) {
+            throw paramError();
         }
         ScenicSpot existing = scenicSpotMapper.selectById(incoming.getId());
         if (existing == null) {
             throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
+        validateScenicSpot(incoming);
         incoming.setRating(existing.getRating());
         incoming.setReviewCount(existing.getReviewCount());
         incoming.setSortScore(existing.getSortScore());
@@ -110,13 +118,41 @@ public class ScenicSpotServiceImpl implements ScenicSpotService {
 
     @Override
     public void adminUpdateStatus(Long id, Integer status) {
-        if (id == null || status == null) {
-            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        if (id == null || status == null || (status != 0 && status != 1)) {
+            throw paramError();
+        }
+        ScenicSpot existing = scenicSpotMapper.selectById(id);
+        if (existing == null) {
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
         scenicSpotMapper.updateStatus(id, status);
     }
 
     // ───────────── 私有转换方法 ─────────────
+
+    private void validateScenicSpot(ScenicSpot s) {
+        if (s == null || isBlank(s.getName()) || isBlank(s.getAddress())) {
+            throw paramError();
+        }
+        if (s.getStatus() != null && s.getStatus() != 0 && s.getStatus() != 1) {
+            throw paramError();
+        }
+        if (s.getTicketPrice() != null && s.getTicketPrice().compareTo(java.math.BigDecimal.ZERO) < 0) {
+            throw paramError();
+        }
+        if ((s.getLat() != null && s.getLat().abs().compareTo(java.math.BigDecimal.valueOf(90)) > 0)
+                || (s.getLng() != null && s.getLng().abs().compareTo(java.math.BigDecimal.valueOf(180)) > 0)) {
+            throw paramError();
+        }
+    }
+
+    private boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private BizException paramError() {
+        return new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+    }
 
     private boolean isEnglish() {
         return Locale.ENGLISH.getLanguage().equals(LocaleContextHolder.getLocale().getLanguage());

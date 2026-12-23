@@ -31,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,6 +72,8 @@ class ParkingSettleConcurrencyTest {
     void setUp() {
         ReflectionTestUtils.setField(parkingService, "parkingSpotMapper", parkingSpotMapper);
         when(i18nUtil.msg(any(ResultCode.class))).thenReturn("error");
+        when(bizOrderMapper.settleParkingOrder(anyLong(), any(LocalDateTime.class),
+                any(BigDecimal.class), any(BigDecimal.class))).thenReturn(1);
     }
 
     private ParkingSpot occupiedSpot() {
@@ -119,6 +122,8 @@ class ParkingSettleConcurrencyTest {
         // 重复结算不能再次修改订单金额/状态
         verify(bizOrderMapper, never()).updatePaidAmount(anyLong(), any(BigDecimal.class));
         verify(bizOrderMapper, never()).updateStatus(anyLong(), anyInt());
+        verify(bizOrderMapper, never()).settleParkingOrder(anyLong(), any(LocalDateTime.class),
+                any(BigDecimal.class), any(BigDecimal.class));
     }
 
     @Test
@@ -135,6 +140,8 @@ class ParkingSettleConcurrencyTest {
 
         assertThat(vo.getTotalAmount()).isEqualByComparingTo(new BigDecimal("5.00"));
         verify(parkingSpotMapper).resetSpotConditionally(SPOT_ID);
-        verify(bizOrderMapper).updatePaidAmount(anyLong(), any(BigDecimal.class));
+        verify(bizOrderMapper).settleParkingOrder(eq(ORDER_ID), any(LocalDateTime.class),
+                eq(new BigDecimal("5.00")), eq(new BigDecimal("5.00")));
+        verify(bizOrderMapper, never()).updatePaidAmount(anyLong(), any(BigDecimal.class));
     }
 }

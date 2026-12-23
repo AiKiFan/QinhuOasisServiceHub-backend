@@ -59,7 +59,7 @@ public class ParkingController {
      * 预约选位（用户点击某个空闲车位，需登录）
      */
     @PostMapping("/spots/{spotId}/book")
-    public Result<ParkingSpotVO> bookSpot(@PathVariable Long spotId, @RequestBody BookSpotReq req) {
+    public Result<ParkingSpotVO> bookSpot(@PathVariable Long spotId, @Valid @RequestBody BookSpotReq req) {
         Long userId = LoginUser.getUserId();
         if (userId == null) {
             throw new BizException(ResultCode.UNAUTHORIZED, i18nUtil.msg(ResultCode.UNAUTHORIZED));
