@@ -17,8 +17,10 @@ public interface ScenicSpotService {
 
     /**
      * 获取景点列表（分页）
+     *
+     * @param keyword 搜索关键词（名称/英文名/地址/描述），为空时不过滤
      */
-    List<ScenicSpotListVO> getScenicSpotList(int page, int size);
+    PageResult<ScenicSpotListVO> getScenicSpotList(String keyword, int page, int size);
 
     /**
      * 获取景点详情

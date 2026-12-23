@@ -130,7 +130,7 @@ class InterpreterTotalOrdersIT {
 
         List<Long> ids = new ArrayList<>();
         for (int page = 1; page <= 50; page++) {
-            var result = interpreterService.listInterpreters(page, 50);
+            var result = interpreterService.listInterpreters(null, page, 50);
             result.getList().forEach(vo -> ids.add(vo.getId()));
             if (result.getList().size() < 50 || ids.size() >= result.getTotal()) break;
         }

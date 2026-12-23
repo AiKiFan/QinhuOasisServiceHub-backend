@@ -44,4 +44,16 @@
         ORDER BY create_time DESC
     </select>
 
+<select id="selectPageByUserAndType" resultType="long">
+        SELECT target_id FROM biz_user_favorite
+        WHERE user_id = #{userId} AND target_type = #{targetType} AND deleted = 0
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countByUserAndType" resultType="long">
+        SELECT COUNT(*) FROM biz_user_favorite
+        WHERE user_id = #{userId} AND target_type = #{targetType} AND deleted = 0
+    </select>
+
 </mapper>

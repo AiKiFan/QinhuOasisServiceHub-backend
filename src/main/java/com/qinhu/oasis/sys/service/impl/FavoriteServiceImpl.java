@@ -5,6 +5,7 @@ import com.qinhu.oasis.common.constant.PostStatus;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.interpreter.dto.InterpreterVO;
 import com.qinhu.oasis.interpreter.service.InterpreterService;
 import com.qinhu.oasis.restaurant.dto.RestaurantListVO;
@@ -35,9 +36,6 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class FavoriteServiceImpl implements FavoriteService {
-
-    /** 分页单页最大条数，防止超大 size 造成数据库压力 */
-    private static final int MAX_PAGE_SIZE = 100;
 
     private final UserFavoriteMapper userFavoriteMapper;
     private final RestaurantService restaurantService;
@@ -88,19 +86,18 @@ public class FavoriteServiceImpl implements FavoriteService {
     public Map<String, Object> getUserFavorites(Long userId, String targetType, int page, int size) {
         requireSupportedType(targetType);
 
-        List<Long> allTargetIds = userFavoriteMapper.selectTargetIdsByUserAndType(userId, targetType);
+        // 数据库层分页：page 从 1 开始，size 统一钳制在 1..100
+        int safePage = PageUtils.normalizePage(page);
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(safePage, safeSize);
 
-        // 分页兜底：page 从 1 开始，size 限制在 1..100，防止超大 size 拖垮数据库
-        int safePage = Math.max(page, 1);
-        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
-
-        // total 为全量收藏数，list 仅取当前页的 targetId 对应的实体
-        int from = Math.min((safePage - 1) * safeSize, allTargetIds.size());
-        int to = Math.min(from + safeSize, allTargetIds.size());
-        List<Long> pageTargetIds = allTargetIds.subList(from, to);
+        long total = userFavoriteMapper.countByUserAndType(userId, targetType);
+        List<Long> pageTargetIds = total == 0
+                ? List.of()
+                : userFavoriteMapper.selectPageByUserAndType(userId, targetType, offset, safeSize);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("total", allTargetIds.size());
+        result.put("total", total);
         result.put("page", safePage);
         result.put("size", safeSize);
 

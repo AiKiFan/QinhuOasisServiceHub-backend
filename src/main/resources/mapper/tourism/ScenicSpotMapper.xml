@@ -27,6 +27,15 @@
     <select id="selectPage" resultType="com.qinhu.oasis.tourism.entity.ScenicSpot">
         SELECT * FROM biz_scenic_spot
         WHERE deleted = 0 AND status = 1
+        <if test="keyword != null and keyword != ''">
+            AND (
+                name LIKE CONCAT('%', #{keyword}, '%')
+                OR name_en LIKE CONCAT('%', #{keyword}, '%')
+                OR address LIKE CONCAT('%', #{keyword}, '%')
+                OR description LIKE CONCAT('%', #{keyword}, '%')
+                OR description_en LIKE CONCAT('%', #{keyword}, '%')
+            )
+        </if>
         ORDER BY sort_score DESC
         LIMIT #{offset}, #{size}
     </select>
@@ -34,6 +43,15 @@
     <select id="countAll" resultType="long">
         SELECT COUNT(*) FROM biz_scenic_spot
         WHERE deleted = 0 AND status = 1
+        <if test="keyword != null and keyword != ''">
+            AND (
+                name LIKE CONCAT('%', #{keyword}, '%')
+                OR name_en LIKE CONCAT('%', #{keyword}, '%')
+                OR address LIKE CONCAT('%', #{keyword}, '%')
+                OR description LIKE CONCAT('%', #{keyword}, '%')
+                OR description_en LIKE CONCAT('%', #{keyword}, '%')
+            )
+        </if>
     </select>
 
     <select id="selectTopByScore" resultType="com.qinhu.oasis.tourism.entity.ScenicSpot">

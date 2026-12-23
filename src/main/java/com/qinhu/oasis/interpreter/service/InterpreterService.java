@@ -28,11 +28,12 @@ public interface InterpreterService {
     /**
      * 分页查询已通过审核的译员列表（对外展示）
      *
-     * @param page 页码（从 1 开始）
-     * @param size 每页条数
+     * @param keyword 搜索关键词（姓名/学校/昵称/简介），为空时不过滤
+     * @param page    页码（从 1 开始）
+     * @param size    每页条数
      * @return 分页结果
      */
-    PageResult<InterpreterVO> listInterpreters(int page, int size);
+    PageResult<InterpreterVO> listInterpreters(String keyword, int page, int size);
 
     /**
      * 查询译员档案详情（按档案 ID）

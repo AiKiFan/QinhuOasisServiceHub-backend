@@ -41,18 +41,22 @@ public interface InterpreterProfileMapper {
     /**
      * 分页查询已通过审核的译员列表（对外展示）
      *
+     * @param keyword 搜索关键词（姓名/学校/昵称/简介），为空时不过滤
      * @param offset 分页偏移量
      * @param size   每页条数
      * @return 译员 VO 列表
      */
-    List<InterpreterVO> selectPage(@Param("offset") int offset, @Param("size") int size);
+    List<InterpreterVO> selectPage(@Param("keyword") String keyword,
+                                   @Param("offset") int offset,
+                                   @Param("size") int size);
 
     /**
      * 统计已通过审核的译员总数
      *
+     * @param keyword 搜索关键词，为空时统计全部
      * @return 总数
      */
-    long countPage();
+    long countPage(@Param("keyword") String keyword);
 
     /**
      * 管理员分页查询所有译员档案（可按状态筛选）

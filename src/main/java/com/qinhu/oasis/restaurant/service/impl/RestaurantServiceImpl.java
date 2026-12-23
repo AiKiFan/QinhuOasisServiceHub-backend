@@ -5,6 +5,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.i18n.LocaleContextHolder;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.restaurant.dto.RankListVO;
 import com.qinhu.oasis.restaurant.dto.RestaurantDetailVO;
 import com.qinhu.oasis.restaurant.dto.RestaurantListVO;
@@ -40,16 +41,44 @@ public class RestaurantServiceImpl implements RestaurantService {
 
     private static final String RANK_KEY = "restaurant:rank";
 
+    /** 分类中英文关键词到数据库中文分类的映射 */
+    private static final Map<String, String> CATEGORY_ALIASES = Map.ofEntries(
+            Map.entry("chinese food", "中餐"), Map.entry("chinese", "中餐"), Map.entry("chinese cuisine", "中餐"),
+            Map.entry("western food", "西餐"), Map.entry("western", "西餐"), Map.entry("western cuisine", "西餐"),
+            Map.entry("coffee", "咖啡"), Map.entry("cafe", "咖啡"),
+            Map.entry("dessert", "甜品"), Map.entry("desserts", "甜品"), Map.entry("sweets", "甜品"),
+            Map.entry("hotpot", "火锅"), Map.entry("hot pot", "火锅"),
+            Map.entry("bbq", "烧烤"), Map.entry("barbecue", "烧烤"),
+            Map.entry("noodles", "面馆"), Map.entry("noodle", "面馆"),
+            Map.entry("seafood", "海鲜"), Map.entry("vegetarian", "素食"),
+            Map.entry("fast food", "快餐"),
+            Map.entry("japanese", "日料"), Map.entry("japanese food", "日料"),
+            Map.entry("korean", "韩餐"), Map.entry("korean food", "韩餐"),
+            Map.entry("buffet", "自助餐"),
+            Map.entry("snack", "小吃"), Map.entry("snacks", "小吃")
+    );
+
     private final RestaurantMapper restaurantMapper;
     private final StringRedisTemplate stringRedisTemplate;
     private final I18nUtil i18nUtil;
 
     @Override
-    public PageResult<RestaurantListVO> listRestaurants(String category, int page, int size) {
-        int offset = (page - 1) * size;
-        List<Restaurant> list = restaurantMapper.selectPage(category, offset, size);
-        long total = restaurantMapper.countByCategory(category);
+    public PageResult<RestaurantListVO> listRestaurants(String category, String keyword, int page, int size) {
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
+        String kw = (keyword != null && !keyword.isBlank()) ? keyword.trim() : null;
+        String categoryKeyword = resolveCategoryKeyword(kw);
+        List<Restaurant> list = restaurantMapper.selectPage(category, kw, categoryKeyword, offset, safeSize);
+        long total = restaurantMapper.countByCategory(category, kw, categoryKeyword);
         return PageResult.of(total, list.stream().map(this::toListVO).collect(Collectors.toList()));
+    }
+
+    /** 将中英文分类关键词统一映射到数据库存储的中文分类，未命中时返回原关键词 */
+    private String resolveCategoryKeyword(String keyword) {
+        if (keyword == null) {
+            return null;
+        }
+        return CATEGORY_ALIASES.getOrDefault(keyword.toLowerCase(Locale.ROOT), keyword);
     }
 
     @Override
@@ -129,14 +158,16 @@ public class RestaurantServiceImpl implements RestaurantService {
 
     @Override
     public PageResult<Restaurant> adminList(String keyword, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = restaurantMapper.countAdminPage(keyword);
-        List<Restaurant> list = restaurantMapper.selectAdminPage(keyword, offset, size);
+        List<Restaurant> list = restaurantMapper.selectAdminPage(keyword, offset, safeSize);
         return PageResult.of(total, list);
     }
 
     @Override
     public Restaurant adminCreate(Restaurant restaurant) {
+        validateRestaurant(restaurant);
         // 新增时默认正常营业，rating/reviewCount/sortScore 为 0
         if (restaurant.getStatus() == null) {
             restaurant.setStatus(1);
@@ -160,13 +191,14 @@ public class RestaurantServiceImpl implements RestaurantService {
 
     @Override
     public Restaurant adminUpdate(Restaurant incoming) {
-        if (incoming.getId() == null) {
-            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        if (incoming == null || incoming.getId() == null) {
+            throw paramError();
         }
         Restaurant existing = restaurantMapper.selectById(incoming.getId());
         if (existing == null) {
             throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
+        validateRestaurant(incoming);
         // 合并数据：前端不传 rating/reviewCount/sortScore，沿用数据库现有值
         incoming.setRating(existing.getRating());
         incoming.setReviewCount(existing.getReviewCount());
@@ -187,6 +219,30 @@ public class RestaurantServiceImpl implements RestaurantService {
     }
 
     // ───────────── 私有转换方法 ─────────────
+
+    private void validateRestaurant(Restaurant r) {
+        if (r == null || isBlank(r.getName()) || isBlank(r.getAddress()) || isBlank(r.getCategory())) {
+            throw paramError();
+        }
+        if (r.getStatus() != null && r.getStatus() != 0 && r.getStatus() != 1) {
+            throw paramError();
+        }
+        if (r.getAvgPrice() != null && r.getAvgPrice().compareTo(java.math.BigDecimal.ZERO) < 0) {
+            throw paramError();
+        }
+        if ((r.getLat() != null && r.getLat().abs().compareTo(java.math.BigDecimal.valueOf(90)) > 0)
+                || (r.getLng() != null && r.getLng().abs().compareTo(java.math.BigDecimal.valueOf(180)) > 0)) {
+            throw paramError();
+        }
+    }
+
+    private boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private BizException paramError() {
+        return new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+    }
 
     private boolean isEnglish() {
         return Locale.ENGLISH.getLanguage().equals(LocaleContextHolder.get().getLanguage());

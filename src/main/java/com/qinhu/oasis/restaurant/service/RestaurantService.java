@@ -20,11 +20,12 @@ public interface RestaurantService {
      * 分页查询餐厅列表，支持按分类筛选
      *
      * @param category 分类名称，为空时查全部
+     * @param keyword  搜索关键词（名称/英文名/分类/地址），为空时不过滤
      * @param page     页码（从 1 开始）
      * @param size     每页条数
      * @return 分页结果
      */
-    PageResult<RestaurantListVO> listRestaurants(String category, int page, int size);
+    PageResult<RestaurantListVO> listRestaurants(String category, String keyword, int page, int size);
 
     /**
      * 获取热门餐厅排行榜（由 Redis ZSet 驱动，ZSet 为空时降级查 DB）

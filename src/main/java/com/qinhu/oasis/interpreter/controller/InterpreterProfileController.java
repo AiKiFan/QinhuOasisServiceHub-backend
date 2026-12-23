@@ -77,15 +77,17 @@ public class InterpreterProfileController {
     /**
      * 分页查询已通过审核的译员列表（无需登录）
      *
+     * @param keyword 搜索关键词，可选
      * @param page 页码，默认1
      * @param size 每页条数，默认10
      * @return 分页结果
      */
     @GetMapping("/interpreters")
     public Result<PageResult<InterpreterVO>> listInterpreters(
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return Result.ok(interpreterService.listInterpreters(page, size));
+        return Result.ok(interpreterService.listInterpreters(keyword, page, size));
     }
 
     /**

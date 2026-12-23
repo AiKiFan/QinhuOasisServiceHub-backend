@@ -7,6 +7,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.i18n.LocaleContextHolder;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.feedback.dto.CreateFeedbackReq;
 import com.qinhu.oasis.feedback.dto.FeedbackVO;
 import com.qinhu.oasis.feedback.dto.ReplyFeedbackReq;
@@ -75,9 +76,10 @@ public class FeedbackServiceImpl implements FeedbackService {
 
     @Override
     public PageResult<FeedbackVO> adminListFeedback(Integer status, Integer feedbackType, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = feedbackMapper.countAdminPage(status, feedbackType);
-        List<FeedbackVO> list = feedbackMapper.selectAdminPage(status, feedbackType, offset, size);
+        List<FeedbackVO> list = feedbackMapper.selectAdminPage(status, feedbackType, offset, safeSize);
         return PageResult.of(total, list);
     }
 
@@ -108,9 +110,10 @@ public class FeedbackServiceImpl implements FeedbackService {
 
     @Override
     public PageResult<FeedbackVO> getMyFeedbackList(Long userId, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = feedbackMapper.countByUserId(userId);
-        List<FeedbackVO> list = feedbackMapper.selectByUserIdPage(userId, offset, size);
+        List<FeedbackVO> list = feedbackMapper.selectByUserIdPage(userId, offset, safeSize);
         return PageResult.of(total, list);
     }
 

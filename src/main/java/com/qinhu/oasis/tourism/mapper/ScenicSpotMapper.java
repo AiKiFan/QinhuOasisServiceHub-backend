@@ -33,12 +33,14 @@ public interface ScenicSpotMapper {
     /**
      * 分页查询景点列表
      */
-    List<ScenicSpot> selectPage(@Param("offset") int offset, @Param("size") int size);
+    List<ScenicSpot> selectPage(@Param("keyword") String keyword,
+                                @Param("offset") int offset,
+                                @Param("size") int size);
 
     /**
      * 统计景点总数
      */
-    long countAll();
+    long countAll(@Param("keyword") String keyword);
 
     /**
      * 查询热门景点（按sort_score排序）

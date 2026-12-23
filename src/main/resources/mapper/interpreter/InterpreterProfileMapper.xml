@@ -35,12 +35,33 @@
         FROM interpreter_profile p
         LEFT JOIN sys_user u ON p.user_id = u.id
         WHERE p.status = 1
+        <if test="keyword != null and keyword != ''">
+            AND (
+                p.real_name LIKE CONCAT('%', #{keyword}, '%')
+                OR p.school LIKE CONCAT('%', #{keyword}, '%')
+                OR u.nickname LIKE CONCAT('%', #{keyword}, '%')
+                OR p.introduction LIKE CONCAT('%', #{keyword}, '%')
+                OR p.introduction_en LIKE CONCAT('%', #{keyword}, '%')
+            )
+        </if>
         ORDER BY (p.review_count &gt; 0) DESC, p.rating DESC, p.total_orders DESC
         LIMIT #{offset}, #{size}
     </select>
 
     <select id="countPage" resultType="long">
-        SELECT COUNT(*) FROM interpreter_profile WHERE status = 1
+        SELECT COUNT(*)
+        FROM interpreter_profile p
+        LEFT JOIN sys_user u ON p.user_id = u.id
+        WHERE p.status = 1
+        <if test="keyword != null and keyword != ''">
+            AND (
+                p.real_name LIKE CONCAT('%', #{keyword}, '%')
+                OR p.school LIKE CONCAT('%', #{keyword}, '%')
+                OR u.nickname LIKE CONCAT('%', #{keyword}, '%')
+                OR p.introduction LIKE CONCAT('%', #{keyword}, '%')
+                OR p.introduction_en LIKE CONCAT('%', #{keyword}, '%')
+            )
+        </if>
     </select>
 
     <!-- 管理员视图：可筛选状态，含 cert_url / cert_no / reject_reason -->

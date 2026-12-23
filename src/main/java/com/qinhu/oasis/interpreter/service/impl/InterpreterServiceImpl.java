@@ -11,6 +11,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.i18n.LocaleContextHolder;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.interpreter.dto.ApplyInterpreterReq;
 import com.qinhu.oasis.interpreter.dto.BookInterpreterReq;
 import com.qinhu.oasis.interpreter.dto.InterpreterOrderVO;
@@ -82,10 +83,12 @@ public class InterpreterServiceImpl implements InterpreterService {
     }
 
     @Override
-    public PageResult<InterpreterVO> listInterpreters(int page, int size) {
-        int offset = (page - 1) * size;
-        long total = profileMapper.countPage();
-        List<InterpreterVO> list = profileMapper.selectPage(offset, size);
+    public PageResult<InterpreterVO> listInterpreters(String keyword, int page, int size) {
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
+        String kw = (keyword != null && !keyword.isBlank()) ? keyword.trim() : null;
+        long total = profileMapper.countPage(kw);
+        List<InterpreterVO> list = profileMapper.selectPage(kw, offset, safeSize);
         list.forEach(vo -> vo.setDisplayIntroduction(resolveIntroduction(vo)));
         return PageResult.of(total, list);
     }
@@ -327,9 +330,10 @@ public class InterpreterServiceImpl implements InterpreterService {
 
     @Override
     public PageResult<InterpreterOrderVO> listMyOrders(Long userId, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = orderMapper.countByUserId(userId);
-        List<InterpreterOrderVO> list = orderMapper.selectByUserId(userId, offset, size);
+        List<InterpreterOrderVO> list = orderMapper.selectByUserId(userId, offset, safeSize);
         list.forEach(this::fillReviewEditable);
         return PageResult.of(total, list);
     }
@@ -343,10 +347,11 @@ public class InterpreterServiceImpl implements InterpreterService {
                 || (profileStatus != InterpreterStatus.APPROVED && profileStatus != InterpreterStatus.PAUSED)) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         List<InterpreterOrderVO> list = status == null
-                ? orderMapper.selectByInterpreterId(interpreterId, offset, size)
-                : orderMapper.selectByInterpreterIdAndStatus(interpreterId, status, offset, size);
+                ? orderMapper.selectByInterpreterId(interpreterId, offset, safeSize)
+                : orderMapper.selectByInterpreterIdAndStatus(interpreterId, status, offset, safeSize);
         long total = status == null
                 ? orderMapper.countByInterpreterId(interpreterId)
                 : orderMapper.countByInterpreterIdAndStatus(interpreterId, status);
@@ -434,15 +439,17 @@ public class InterpreterServiceImpl implements InterpreterService {
 
     @Override
     public PageResult<InterpreterVO> adminListProfiles(Integer status, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = profileMapper.countAdminPage(status);
-        List<InterpreterVO> list = profileMapper.selectAdminPage(status, offset, size);
+        List<InterpreterVO> list = profileMapper.selectAdminPage(status, offset, safeSize);
         return PageResult.of(total, list);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public InterpreterVO adminUpdateProfile(Long profileId, ApplyInterpreterReq req, Long adminId) {
+        validateAdminUpdateReq(req);
         InterpreterProfile profile = profileMapper.selectById(profileId);
         if (profile == null) {
             throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
@@ -512,6 +519,51 @@ public class InterpreterServiceImpl implements InterpreterService {
     }
 
     // ───────────── 私有辅助方法 ─────────────
+
+    /** 管理员编辑允许只提交部分字段，因此按实际传入字段逐个校验 */
+    private void validateAdminUpdateReq(ApplyInterpreterReq req) {
+        if (req == null) {
+            throw paramError();
+        }
+        if (req.getRealName() != null && (req.getRealName().isBlank() || req.getRealName().length() > 50)) {
+            throw paramError();
+        }
+        if (req.getStudentId() != null && (req.getStudentId().isBlank() || req.getStudentId().length() > 30)) {
+            throw paramError();
+        }
+        if (req.getSchool() != null && req.getSchool().length() > 100) {
+            throw paramError();
+        }
+        if (req.getEnglishLevel() != null && (req.getEnglishLevel() < 0 || req.getEnglishLevel() > 4)) {
+            throw paramError();
+        }
+        if (req.getCertNo() != null && req.getCertNo().length() > 50) {
+            throw paramError();
+        }
+        if (req.getIntroduction() != null && req.getIntroduction().length() > 1000) {
+            throw paramError();
+        }
+        if (req.getIntroductionEn() != null && req.getIntroductionEn().length() > 1000) {
+            throw paramError();
+        }
+        if (req.getServiceTypes() != null && (req.getServiceTypes() < 1 || req.getServiceTypes() > 3)) {
+            throw paramError();
+        }
+        if (req.getHourlyRate() != null && req.getHourlyRate().compareTo(BigDecimal.ZERO) < 0) {
+            throw paramError();
+        }
+        if (req.getContactPhone() != null
+                && (req.getContactPhone().isBlank() || req.getContactPhone().length() > 20)) {
+            throw paramError();
+        }
+        if (req.getContactWechat() != null && req.getContactWechat().length() > 50) {
+            throw paramError();
+        }
+    }
+
+    private BizException paramError() {
+        return new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+    }
 
     private boolean isEnglish() {
         return Locale.ENGLISH.getLanguage().equals(LocaleContextHolder.get().getLanguage());

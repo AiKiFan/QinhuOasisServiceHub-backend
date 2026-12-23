@@ -55,7 +55,7 @@ public class UserController {
      * @return 更新后的用户信息视图对象
      */
     @PutMapping("/me")
-    public Result<UserInfoVO> updateMe(@RequestBody UpdateUserReq req) {
+    public Result<UserInfoVO> updateMe(@Valid @RequestBody UpdateUserReq req) {
         Long userId = LoginUser.getUserId();
         if (userId == null) {
             throw new BizException(ResultCode.UNAUTHORIZED, i18nUtil.msg(ResultCode.UNAUTHORIZED));

@@ -49,4 +49,17 @@ public interface UserFavoriteMapper {
      * 查询收藏对象ID列表（用于批量查询详情）
      */
     List<Long> selectTargetIdsByUserAndType(@Param("userId") Long userId, @Param("targetType") String targetType);
+
+    /**
+     * 分页查询用户某类型收藏的目标 ID（按收藏时间倒序）
+     */
+    List<Long> selectPageByUserAndType(@Param("userId") Long userId,
+                                       @Param("targetType") String targetType,
+                                       @Param("offset") int offset,
+                                       @Param("size") int size);
+
+    /**
+     * 统计用户某类型收藏总数
+     */
+    long countByUserAndType(@Param("userId") Long userId, @Param("targetType") String targetType);
 }

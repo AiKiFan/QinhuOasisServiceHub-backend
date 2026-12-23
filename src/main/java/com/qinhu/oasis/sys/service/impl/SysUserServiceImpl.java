@@ -6,6 +6,7 @@ import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.common.security.JwtUtil;
 import com.qinhu.oasis.common.security.PasswordEncoder;
 import com.qinhu.oasis.interpreter.entity.InterpreterProfile;
@@ -322,9 +323,8 @@ public class SysUserServiceImpl implements SysUserService {
     @Override
     public PageResult<AdminUserVO> adminListUsers(String keyword, Integer role, int page, int size) {
         String kw = (keyword != null && !keyword.isBlank()) ? keyword.trim() : null;
-        int safePage = Math.max(page, 1);
-        int safeSize = (size <= 0) ? 20 : Math.min(size, 100);
-        int offset = (safePage - 1) * safeSize;
+        int safeSize = PageUtils.normalizeSize(size, PageUtils.DEFAULT_ADMIN_PAGE_SIZE);
+        int offset = PageUtils.offset(page, safeSize, PageUtils.DEFAULT_ADMIN_PAGE_SIZE);
         List<AdminUserVO> list = sysUserMapper.selectAdminPage(kw, role, offset, safeSize);
         long total = sysUserMapper.countAdminPage(kw, role);
         return PageResult.of(total, list);

@@ -11,6 +11,7 @@ import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.i18n.LocaleContextHolder;
 import com.qinhu.oasis.common.result.PageResult;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.common.util.PageUtils;
 import com.qinhu.oasis.common.security.LoginUser;
 import com.qinhu.oasis.ugc.dto.CreatePostReq;
 import com.qinhu.oasis.ugc.dto.PostDetailVO;
@@ -52,9 +53,10 @@ public class UgcPostServiceImpl implements UgcPostService {
 
     @Override
     public PageResult<PostListVO> listPosts(Integer postType, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = ugcPostMapper.countPage(postType);
-        List<PostListVO> list = ugcPostMapper.selectPage(postType, offset, size);
+        List<PostListVO> list = ugcPostMapper.selectPage(postType, offset, safeSize);
         list.forEach(this::fillDisplayTitle);
         return PageResult.of(total, list);
     }
@@ -125,9 +127,10 @@ public class UgcPostServiceImpl implements UgcPostService {
     }
 
     public PageResult<PostListVO> listMyPosts(Long userId, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = ugcPostMapper.countMyPosts(userId);
-        List<PostListVO> list = ugcPostMapper.selectMyPosts(userId, offset, size);
+        List<PostListVO> list = ugcPostMapper.selectMyPosts(userId, offset, safeSize);
         list.forEach(this::fillDisplayTitle);
         return PageResult.of(total, list);
     }
@@ -146,9 +149,10 @@ public class UgcPostServiceImpl implements UgcPostService {
 
     @Override
     public PageResult<PostListVO> adminList(Integer postType, Integer status, int page, int size) {
-        int offset = (page - 1) * size;
+        int safeSize = PageUtils.normalizeSize(size);
+        int offset = PageUtils.offset(page, safeSize);
         long total = ugcPostMapper.countAdminPage(postType, status);
-        List<PostListVO> list = ugcPostMapper.selectAdminPage(postType, status, offset, size);
+        List<PostListVO> list = ugcPostMapper.selectAdminPage(postType, status, offset, safeSize);
         list.forEach(this::fillDisplayTitle);
         return PageResult.of(total, list);
     }

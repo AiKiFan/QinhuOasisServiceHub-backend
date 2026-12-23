@@ -235,27 +235,34 @@ class FavoriteServiceImplTest {
     class GetUserFavorites {
 
         @Test
-        @DisplayName("按 restaurant 查询时把 targetId 交给餐厅服务并返回结果")
+        @DisplayName("按 restaurant 查询时使用 SQL 分页并把当前页 targetId 交给餐厅服务")
         void shouldReturnRestaurants() {
-            when(userFavoriteMapper.selectTargetIdsByUserAndType(USER_ID, "restaurant"))
+            when(userFavoriteMapper.countByUserAndType(USER_ID, "restaurant")).thenReturn(2L);
+            when(userFavoriteMapper.selectPageByUserAndType(USER_ID, "restaurant", 0, 10))
                     .thenReturn(List.of(1L, 2L));
 
             Map<String, Object> result = favoriteService.getUserFavorites(USER_ID, "restaurant", 1, 10);
 
             assertThat(result).containsKey("list");
-            assertThat(result.get("total")).isEqualTo(2);
-            // 收藏的 targetId 应原样传给餐厅服务批量查询
+            assertThat(result.get("total")).isEqualTo(2L);
+            assertThat(result.get("page")).isEqualTo(1);
+            assertThat(result.get("size")).isEqualTo(10);
+            // 收藏的当前页 targetId 应原样传给餐厅服务批量查询
             verify(restaurantService).getRestaurantsByIds(List.of(1L, 2L));
+            verify(userFavoriteMapper, never()).selectTargetIdsByUserAndType(anyLong(), anyString());
         }
 
         @Test
         @DisplayName("未知类型不会被静默忽略：四种类型各自路由到对应服务")
         void shouldRouteEachTypeToItsOwnService() {
-            when(userFavoriteMapper.selectTargetIdsByUserAndType(USER_ID, "interpreter"))
+            when(userFavoriteMapper.countByUserAndType(USER_ID, "interpreter")).thenReturn(1L);
+            when(userFavoriteMapper.countByUserAndType(USER_ID, "scenic")).thenReturn(1L);
+            when(userFavoriteMapper.countByUserAndType(USER_ID, "travel_guide")).thenReturn(1L);
+            when(userFavoriteMapper.selectPageByUserAndType(USER_ID, "interpreter", 0, 10))
                     .thenReturn(List.of(7L));
-            when(userFavoriteMapper.selectTargetIdsByUserAndType(USER_ID, "scenic"))
+            when(userFavoriteMapper.selectPageByUserAndType(USER_ID, "scenic", 0, 10))
                     .thenReturn(List.of(8L));
-            when(userFavoriteMapper.selectTargetIdsByUserAndType(USER_ID, "travel_guide"))
+            when(userFavoriteMapper.selectPageByUserAndType(USER_ID, "travel_guide", 0, 10))
                     .thenReturn(List.of(9L));
 
             favoriteService.getUserFavorites(USER_ID, "interpreter", 1, 10);
@@ -273,31 +280,46 @@ class FavoriteServiceImplTest {
             assertThatThrownBy(() -> favoriteService.getUserFavorites(USER_ID, "bogus", 1, 10))
                     .isInstanceOf(BizException.class);
 
-            verify(userFavoriteMapper, never()).selectTargetIdsByUserAndType(anyLong(), anyString());
+            verify(userFavoriteMapper, never()).countByUserAndType(anyLong(), anyString());
+            verify(userFavoriteMapper, never()).selectPageByUserAndType(anyLong(), anyString(), any(Integer.class), any(Integer.class));
         }
 
         @Test
-        @DisplayName("无收藏记录时返回空列表而非 null")
+        @DisplayName("无收藏记录时返回空列表而非 null，且不查询分页数据")
         void shouldReturnEmptyListWhenNoFavorites() {
-            when(userFavoriteMapper.selectTargetIdsByUserAndType(USER_ID, "scenic")).thenReturn(List.of());
+            when(userFavoriteMapper.countByUserAndType(USER_ID, "scenic")).thenReturn(0L);
 
             Map<String, Object> result = favoriteService.getUserFavorites(USER_ID, "scenic", 1, 10);
 
             assertThat((List<?>) result.get("list")).isEmpty();
-            assertThat(result.get("total")).isEqualTo(0);
+            assertThat(result.get("total")).isEqualTo(0L);
+            verify(userFavoriteMapper, never())
+                    .selectPageByUserAndType(anyLong(), anyString(), any(Integer.class), any(Integer.class));
         }
 
         @Test
-        @DisplayName("分页参数生效：只返回当前页的 targetId 供下层查询")
+        @DisplayName("分页参数转换为数据库 offset/limit，只返回当前页的 targetId")
         void shouldRespectPagination() {
-            when(userFavoriteMapper.selectTargetIdsByUserAndType(USER_ID, "restaurant"))
-                    .thenReturn(List.of(1L, 2L, 3L, 4L, 5L));
+            when(userFavoriteMapper.countByUserAndType(USER_ID, "restaurant")).thenReturn(5L);
+            when(userFavoriteMapper.selectPageByUserAndType(USER_ID, "restaurant", 2, 2))
+                    .thenReturn(List.of(3L, 4L));
 
             Map<String, Object> result = favoriteService.getUserFavorites(USER_ID, "restaurant", 2, 2);
 
             // 总数为全量收藏数，列表为第 2 页的 2 条（3、4 号）
-            assertThat(result.get("total")).isEqualTo(5);
+            assertThat(result.get("total")).isEqualTo(5L);
             verify(restaurantService).getRestaurantsByIds(List.of(3L, 4L));
+        }
+
+        @Test
+        @DisplayName("非法 page/size 被钳制：page=0 按 1 处理，size=1000 截断为 100")
+        void shouldClampInvalidPagination() {
+            when(userFavoriteMapper.countByUserAndType(USER_ID, "restaurant")).thenReturn(0L);
+
+            Map<String, Object> result = favoriteService.getUserFavorites(USER_ID, "restaurant", 0, 1000);
+
+            assertThat(result.get("page")).isEqualTo(1);
+            assertThat(result.get("size")).isEqualTo(100);
         }
     }
 

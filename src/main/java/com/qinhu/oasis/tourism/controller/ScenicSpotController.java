@@ -35,11 +35,11 @@ public class ScenicSpotController {
      * 获取景点列表
      */
     @GetMapping
-    public Result<List<ScenicSpotListVO>> getScenicSpotList(
+    public Result<PageResult<ScenicSpotListVO>> getScenicSpotList(
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        List<ScenicSpotListVO> list = scenicSpotService.getScenicSpotList(page, size);
-        return Result.ok(list);
+        return Result.ok(scenicSpotService.getScenicSpotList(keyword, page, size));
     }
 
     /**
