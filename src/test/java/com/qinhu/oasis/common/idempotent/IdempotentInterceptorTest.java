@@ -1,6 +1,8 @@
 package com.qinhu.oasis.common.idempotent;
 
 import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
+import com.qinhu.oasis.common.i18n.LocaleContextHolder;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.common.security.LoginUser;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,11 +17,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.web.method.HandlerMethod;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -68,7 +72,10 @@ class IdempotentInterceptorTest {
 
     @BeforeEach
     void setUp() throws NoSuchMethodException {
-        interceptor = new IdempotentInterceptor(stringRedisTemplate);
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("i18n/messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        interceptor = new IdempotentInterceptor(stringRedisTemplate, new I18nUtil(messageSource));
         annotatedHandler = new HandlerMethod(new AnnotatedStub(), "create");
         plainHandler = new HandlerMethod(new PlainStub(), "create");
 
@@ -93,6 +100,7 @@ class IdempotentInterceptorTest {
 
     @AfterEach
     void tearDown() {
+        LocaleContextHolder.clear();
         LoginUser.clear();
     }
 
@@ -195,9 +203,11 @@ class IdempotentInterceptorTest {
         @DisplayName("超长幂等键被拒绝，避免污染 Redis")
         void overlongKeyRejected() {
             when(request.getHeader(IdempotentInterceptor.HEADER_NAME)).thenReturn("x".repeat(65));
+            LocaleContextHolder.set(Locale.US);
 
             assertThatThrownBy(() -> interceptor.preHandle(request, response, annotatedHandler))
                     .isInstanceOf(BizException.class)
+                    .hasMessageContaining("64")
                     .extracting(e -> ((BizException) e).getResultCode())
                     .isEqualTo(ResultCode.IDEMPOTENT_KEY_INVALID);
 

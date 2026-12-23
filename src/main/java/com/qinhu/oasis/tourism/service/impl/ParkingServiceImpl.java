@@ -90,7 +90,7 @@ public class ParkingServiceImpl implements ParkingService {
  @Override
  @Transactional(rollbackFor = Exception.class)
  public ParkingSpotVO bookSpot(BookSpotReq req, Long userId) {
- if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, "车位模块未初始化");
+ if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg("parking.module.unavailable"));
 
  com.qinhu.oasis.tourism.entity.ParkingSpot spot = parkingSpotMapper.selectById(req.getSpotId());
  if (spot == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
@@ -104,7 +104,7 @@ public class ParkingServiceImpl implements ParkingService {
  String lockKey = LOCK_KEY_PREFIX + "spot:" + req.getSpotId();
  Boolean acquired = stringRedisTemplate.opsForValue()
  .setIfAbsent(lockKey, "1", LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
- if (Boolean.FALSE.equals(acquired)) throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "车位繁忙，请重试");
+ if (Boolean.FALSE.equals(acquired)) throw new BizException(ResultCode.PARKING_STOCK_EMPTY, i18nUtil.msg("parking.busy"));
 
  try {
  LocalDateTime now = LocalDateTime.now();
@@ -131,7 +131,7 @@ public class ParkingServiceImpl implements ParkingService {
  req.getVehicleNo(), userId, order.getId(), now);
  if (affected == 0) {
  // 车位已被他人抢占，抛异常触发事务回滚（本次订单随之回滚）
- throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "车位已被占用，请重新选择");
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, i18nUtil.msg("parking.spot.occupied"));
  }
 
  return toSpotVO(parkingSpotMapper.selectById(req.getSpotId()));
@@ -143,15 +143,15 @@ public class ParkingServiceImpl implements ParkingService {
  @Override
  @Transactional(rollbackFor = Exception.class)
  public ParkingSpotVO settleSpot(Long spotId, Long userId) {
- if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, "车位模块未初始化");
+ if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg("parking.module.unavailable"));
 
  com.qinhu.oasis.tourism.entity.ParkingSpot spot = parkingSpotMapper.selectById(spotId);
  if (spot == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
- if (spot.getStatus() == 0) throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位当前空闲，无需结算");
+ if (spot.getStatus() == 0) throw new BizException(ResultCode.PARKING_STOCK_EMPTY, i18nUtil.msg("parking.spot.already.free"));
 
  // 权限验证：只能结算自己预约的车位
  if (spot.getUserId() == null || !spot.getUserId().equals(userId)) {
- throw new BizException(ResultCode.FORBIDDEN, "只能结算自己预约的车位");
+ throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg("parking.settle.forbidden"));
  }
 
  // 计算实际时长与费用（向上取整，不足1小时按1小时算）
@@ -169,7 +169,7 @@ public class ParkingServiceImpl implements ParkingService {
  // 必须放在订单结算之前：只有真正抢到"释放权"的请求才允许改订单金额与状态。
  int released = parkingSpotMapper.resetSpotConditionally(spotId);
  if (released == 0) {
- throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位已结算或已被释放，请刷新后重试");
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, i18nUtil.msg("parking.spot.released"));
  }
 
  // 条件结算关联订单：写回 end_time、total_amount、paid_amount 与完成状态。
@@ -194,16 +194,16 @@ public class ParkingServiceImpl implements ParkingService {
 
  @Override
  public ParkingOccupantVO getSpotOccupant(Long spotId) {
- if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, "车位模块未初始化");
+ if (parkingSpotMapper == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg("parking.module.unavailable"));
 
  com.qinhu.oasis.tourism.entity.ParkingSpot spot = parkingSpotMapper.selectById(spotId);
  if (spot == null) throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
  // 空闲车位没有占用者
  if (spot.getStatus() == null || spot.getStatus() == SPOT_STATUS_FREE) {
- throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位当前空闲，无占用者");
+ throw new BizException(ResultCode.PARKING_STOCK_EMPTY, i18nUtil.msg("parking.occupant.none"));
  }
  if (spot.getUserId() == null) {
- throw new BizException(ResultCode.NOT_FOUND, "该车位未记录占用者信息");
+ throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg("parking.occupant.user.missing"));
  }
 
  SysUser occupant = sysUserMapper.selectById(spot.getUserId());

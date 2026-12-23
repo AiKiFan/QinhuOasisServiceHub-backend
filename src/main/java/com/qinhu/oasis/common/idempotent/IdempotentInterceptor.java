@@ -1,6 +1,7 @@
 package com.qinhu.oasis.common.idempotent;
 
 import com.qinhu.oasis.common.exception.BizException;
+import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
 import com.qinhu.oasis.common.security.LoginUser;
 import jakarta.servlet.http.HttpServletRequest;
@@ -53,6 +54,7 @@ public class IdempotentInterceptor implements HandlerInterceptor {
     public static final String ATTR_FAILED = "IDEMPOTENT_REQUEST_FAILED";
 
     private final StringRedisTemplate stringRedisTemplate;
+    private final I18nUtil i18nUtil;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -73,7 +75,7 @@ public class IdempotentInterceptor implements HandlerInterceptor {
         }
         if (idempotencyKey.length() > MAX_KEY_LENGTH) {
             throw new BizException(ResultCode.IDEMPOTENT_KEY_INVALID,
-                    "幂等键长度不能超过 " + MAX_KEY_LENGTH + " 个字符");
+                    i18nUtil.msg("common.idempotent.key.too.long", MAX_KEY_LENGTH));
         }
 
         String redisKey = buildKey(request, idempotencyKey);
@@ -82,7 +84,7 @@ public class IdempotentInterceptor implements HandlerInterceptor {
 
         if (!Boolean.TRUE.equals(acquired)) {
             log.warn("Duplicate submission blocked: key={}", redisKey);
-            throw new BizException(ResultCode.DUPLICATE_SUBMIT, "请勿重复提交，请稍候再试");
+            throw new BizException(ResultCode.DUPLICATE_SUBMIT, i18nUtil.msg(ResultCode.DUPLICATE_SUBMIT));
         }
 
         // 记录 key，便于请求失败时释放
