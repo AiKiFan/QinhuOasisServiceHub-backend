@@ -115,7 +115,7 @@
                OR (#{status} = 2 AND start_time &lt;= NOW()))
     </update>
 
-    <!-- 直接取消：待接单不限时；待服务只在下单后六小时内，防止过期读竞态 -->
+    <!-- 直接取消：待接单不限时；待服务仅在距开始时间不少于 12 小时时可直取消，防止过期读竞态 -->
     <update id="cancelOrderConditionally">
         UPDATE biz_order
         SET status = #{status},

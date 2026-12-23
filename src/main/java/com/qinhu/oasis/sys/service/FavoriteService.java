@@ -34,7 +34,7 @@ public interface FavoriteService {
     Map<String, Object> getUserFavorites(Long userId, String targetType, int page, int size);
 
     /**
-     * 获取用户所有收藏（分类型返回）
+     * 获取用户所有收藏（分类型返回）；兼容旧调用，前端已改用按类型分页查询
      */
     Map<String, Object> getAllFavorites(Long userId);
 }

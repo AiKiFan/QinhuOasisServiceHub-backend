@@ -54,6 +54,9 @@ public class FavoriteController {
         return Result.ok(result);
     }
 
+    /**
+     * 兼容保留的全量收藏接口，按类型返回全部收藏；前端收藏列表已改为按类型分页查询。
+     */
     @GetMapping
     public Result<Map<String, Object>> getAllFavorites() {
         Long userId = requireUserId();
