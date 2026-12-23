@@ -158,6 +158,10 @@ public class ParkingServiceImpl implements ParkingService {
  LocalDateTime actualEnd = LocalDateTime.now();
  int hours = calcParkedHours(spot.getStartTime(), actualEnd);
  BigDecimal totalFee = calcFee(spot.getZoneId(), hours);
+ if (totalFee == null) {
+ throw new BizException(ResultCode.PARKING_RATE_NOT_CONFIGURED,
+ i18nUtil.msg(ResultCode.PARKING_RATE_NOT_CONFIGURED));
+ }
 
  // 条件重置车位为空闲：仅当车位仍处于占用(status=1)时才成功。
  // 这是防重复结算的数据库层兜底——分布式锁在事务提交前释放，
@@ -168,15 +172,14 @@ public class ParkingServiceImpl implements ParkingService {
  throw new BizException(ResultCode.PARKING_STOCK_EMPTY, "该车位已结算或已被释放，请刷新后重试");
  }
 
- // 更新订单状态为已完成
+ // 条件结算关联订单：写回 end_time、total_amount、paid_amount 与完成状态。
+ // 订单条件更新失败时抛异常，由事务回滚前面的车位释放。
  if (spot.getOrderId() != null) {
- BizOrder order = bizOrderMapper.selectById(spot.getOrderId());
- if (order != null) {
- order.setEndTime(actualEnd);
- order.setPaidAmount(totalFee);
- order.setStatus(OrderStatus.COMPLETED);
- bizOrderMapper.updateStatus(order.getId(), OrderStatus.COMPLETED);
- bizOrderMapper.updatePaidAmount(order.getId(), totalFee);
+ int orderUpdated = bizOrderMapper.settleParkingOrder(
+ spot.getOrderId(), actualEnd, totalFee, totalFee);
+ if (orderUpdated == 0) {
+ throw new BizException(ResultCode.ORDER_STATUS_INVALID,
+ i18nUtil.msg(ResultCode.ORDER_STATUS_INVALID));
  }
  }
 

@@ -41,7 +41,7 @@ public class ScenicSpotServiceImpl implements ScenicSpotService {
     public ScenicSpotDetailVO getScenicSpotDetail(Long id) {
         ScenicSpot spot = scenicSpotMapper.selectById(id);
         if (spot == null) {
-            throw new RuntimeException("景点不存在");
+            throw new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
         }
         return toDetailVO(spot);
     }

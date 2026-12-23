@@ -91,6 +91,8 @@ class ParkingServiceImplTest {
             }
             return 1;
         }).when(bizOrderMapper).insert(any(BizOrder.class));
+        when(bizOrderMapper.settleParkingOrder(anyLong(), any(LocalDateTime.class),
+                any(BigDecimal.class), any(BigDecimal.class))).thenReturn(1);
     }
 
     private ParkingSpot spot(int status) {
@@ -323,7 +325,8 @@ class ParkingServiceImplTest {
 
             assertThat(vo.getTotalAmount()).isEqualByComparingTo(new BigDecimal("15.00"));
             verify(parkingSpotMapper).resetSpotConditionally(SPOT_ID);
-            verify(bizOrderMapper).updatePaidAmount(anyLong(), any(BigDecimal.class));
+            verify(bizOrderMapper).settleParkingOrder(eq(777L), any(LocalDateTime.class),
+                    eq(new BigDecimal("15.00")), eq(new BigDecimal("15.00")));
         }
 
         @Test
@@ -353,8 +356,45 @@ class ParkingServiceImplTest {
             parkingService.settleSpot(SPOT_ID, USER_ID);
 
             verify(parkingSpotMapper).resetSpotConditionally(SPOT_ID);
-            verify(bizOrderMapper).updateStatus(eq(777L), anyInt());
-            verify(bizOrderMapper).updatePaidAmount(eq(777L), any(BigDecimal.class));
+            verify(bizOrderMapper).settleParkingOrder(eq(777L), any(LocalDateTime.class),
+                    eq(new BigDecimal("5.00")), eq(new BigDecimal("5.00")));
+            verify(bizOrderMapper, never()).updateStatus(anyLong(), anyInt());
+            verify(bizOrderMapper, never()).updatePaidAmount(anyLong(), any(BigDecimal.class));
+        }
+
+        @Test
+        @DisplayName("区域费率缺失时拒绝结算，不释放车位也不写订单")
+        void shouldRejectWhenRateMissing() {
+            when(parkingSpotMapper.selectById(SPOT_ID))
+                    .thenReturn(occupiedSpot(LocalDateTime.now().minusHours(1), USER_ID));
+            when(parkingSpaceMapper.selectById(ZONE_ID)).thenReturn(null);
+
+            assertThatThrownBy(() -> parkingService.settleSpot(SPOT_ID, USER_ID))
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getResultCode())
+                    .isEqualTo(ResultCode.PARKING_RATE_NOT_CONFIGURED);
+
+            verify(parkingSpotMapper, never()).resetSpotConditionally(anyLong());
+            verify(bizOrderMapper, never()).settleParkingOrder(anyLong(), any(LocalDateTime.class),
+                    any(BigDecimal.class), any(BigDecimal.class));
+        }
+
+        @Test
+        @DisplayName("订单条件结算影响行数为 0 时抛业务异常")
+        void shouldThrowWhenOrderConditionalUpdateAffectsNoRow() {
+            when(parkingSpotMapper.selectById(SPOT_ID))
+                    .thenReturn(occupiedSpot(LocalDateTime.now().minusHours(1), USER_ID));
+            when(parkingSpaceMapper.selectById(ZONE_ID)).thenReturn(zone("5.00"));
+            when(parkingSpotMapper.resetSpotConditionally(SPOT_ID)).thenReturn(1);
+            when(bizOrderMapper.settleParkingOrder(anyLong(), any(LocalDateTime.class),
+                    any(BigDecimal.class), any(BigDecimal.class))).thenReturn(0);
+
+            assertThatThrownBy(() -> parkingService.settleSpot(SPOT_ID, USER_ID))
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getResultCode())
+                    .isEqualTo(ResultCode.ORDER_STATUS_INVALID);
+
+            verify(parkingSpotMapper).resetSpotConditionally(SPOT_ID);
         }
 
         @Test

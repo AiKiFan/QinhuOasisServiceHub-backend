@@ -1,6 +1,7 @@
 package com.qinhu.oasis.sys.service.impl;
 
 import com.qinhu.oasis.common.constant.FavoriteTargetType;
+import com.qinhu.oasis.common.constant.PostStatus;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
@@ -15,6 +16,7 @@ import com.qinhu.oasis.sys.service.FavoriteService;
 import com.qinhu.oasis.tourism.dto.ScenicSpotListVO;
 import com.qinhu.oasis.tourism.service.ScenicSpotService;
 import com.qinhu.oasis.ugc.dto.PostListVO;
+import com.qinhu.oasis.ugc.entity.UgcPost;
 import com.qinhu.oasis.ugc.mapper.UgcPostMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -46,14 +48,18 @@ public class FavoriteServiceImpl implements FavoriteService {
 
     @Override
     public void addFavorite(Long userId, FavoriteReq req) {
+        if (req == null || req.getTargetId() == null) {
+            throw new BizException(ResultCode.PARAM_ERROR, i18nUtil.msg(ResultCode.PARAM_ERROR));
+        }
         requireSupportedType(req.getTargetType());
+        requireTargetExists(req.getTargetType(), req.getTargetId());
         // 已收藏（deleted=0）→抛异常
         if (userFavoriteMapper.selectByUserAndTarget(userId, req.getTargetType(), req.getTargetId()) != null) {
             throw new BizException(ResultCode.FAVORITE_ALREADY_EXISTS,
                     i18nUtil.msg(ResultCode.FAVORITE_ALREADY_EXISTS));
         }
         // 有软删除记录（deleted=1）→恢复收藏
-        int affected = userFavoriteMapper.restore(userId, req.getTargetType(), req.getTargetId(), req.getFolderId());
+        int affected = userFavoriteMapper.restore(userId, req.getTargetType(), req.getTargetId());
         if (affected > 0) {
             return;
         }
@@ -62,7 +68,7 @@ public class FavoriteServiceImpl implements FavoriteService {
         favorite.setUserId(userId);
         favorite.setTargetType(req.getTargetType());
         favorite.setTargetId(req.getTargetId());
-        favorite.setFolderId(req.getFolderId());
+        favorite.setFolderId(null);
         userFavoriteMapper.insert(favorite);
     }
 
@@ -140,6 +146,46 @@ public class FavoriteServiceImpl implements FavoriteService {
             throw new BizException(ResultCode.FAVORITE_TYPE_INVALID,
                     i18nUtil.msg(ResultCode.FAVORITE_TYPE_INVALID));
         }
+    }
+
+    /**
+     * 校验收藏目标存在且处于公开可见状态，避免收藏已删除、未通过审核或私密内容。
+     */
+    private void requireTargetExists(String targetType, Long targetId) {
+        switch (targetType) {
+            case FavoriteTargetType.RESTAURANT:
+                if (restaurantService.getById(targetId) == null) {
+                    throw notFound();
+                }
+                break;
+            case FavoriteTargetType.INTERPRETER:
+                if (interpreterService.getInterpreterDetail(targetId) == null) {
+                    throw notFound();
+                }
+                break;
+            case FavoriteTargetType.SCENIC:
+                if (scenicSpotService.getScenicSpotDetail(targetId) == null) {
+                    throw notFound();
+                }
+                break;
+            case FavoriteTargetType.TRAVEL_GUIDE:
+                UgcPost post = ugcPostMapper.selectEntityById(targetId);
+                if (post == null
+                        || post.getStatus() == null
+                        || post.getStatus() != PostStatus.PUBLISHED
+                        || post.getIsPrivate() == null
+                        || post.getIsPrivate() != 0) {
+                    throw notFound();
+                }
+                break;
+            default:
+                throw new BizException(ResultCode.FAVORITE_TYPE_INVALID,
+                        i18nUtil.msg(ResultCode.FAVORITE_TYPE_INVALID));
+        }
+    }
+
+    private BizException notFound() {
+        return new BizException(ResultCode.NOT_FOUND, i18nUtil.msg(ResultCode.NOT_FOUND));
     }
 
     @Override

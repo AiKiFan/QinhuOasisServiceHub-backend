@@ -4,6 +4,7 @@ import com.qinhu.oasis.common.result.Result;
 import com.qinhu.oasis.common.security.LoginUser;
 import com.qinhu.oasis.sys.dto.FavoriteReq;
 import com.qinhu.oasis.sys.service.FavoriteService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,7 +18,7 @@ public class FavoriteController {
     private final FavoriteService favoriteService;
 
     @PostMapping
-    public Result<Void> addFavorite(@RequestBody FavoriteReq req) {
+    public Result<Void> addFavorite(@Valid @RequestBody FavoriteReq req) {
         Long userId = LoginUser.getUserId();
         if (userId == null) {
             return Result.fail(401, "not logged in");

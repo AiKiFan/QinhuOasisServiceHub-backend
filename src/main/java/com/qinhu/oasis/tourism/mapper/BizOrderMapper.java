@@ -3,6 +3,9 @@ package com.qinhu.oasis.tourism.mapper;
 import com.qinhu.oasis.tourism.entity.BizOrder;
 import org.apache.ibatis.annotations.Param;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
 /**
  * 业务订单数据访问层（MyBatis Mapper），对应 mapper/tourism/BizOrderMapper.xml
  *
@@ -44,4 +47,19 @@ public interface BizOrderMapper {
      * @return 受影响行数
      */
     int updatePaidAmount(@Param("id") Long id, @Param("paidAmount") java.math.BigDecimal paidAmount);
+
+    /**
+     * 停车订单条件结算：写回结束时间、应付金额、实付金额与完成状态
+     * <p>仅更新仍处于未完成状态的停车订单，避免并发或重复结算覆盖已完成/已取消订单。</p>
+     *
+     * @param id          订单 ID
+     * @param endTime     实际结束时间
+     * @param totalAmount 应付金额
+     * @param paidAmount  实付金额
+     * @return 受影响行数，0 表示订单不存在、类型不符或状态已变化
+     */
+    int settleParkingOrder(@Param("id") Long id,
+                           @Param("endTime") LocalDateTime endTime,
+                           @Param("totalAmount") BigDecimal totalAmount,
+                           @Param("paidAmount") BigDecimal paidAmount);
 }

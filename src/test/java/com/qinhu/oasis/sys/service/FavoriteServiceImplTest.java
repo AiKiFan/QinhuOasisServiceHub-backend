@@ -1,15 +1,20 @@
 package com.qinhu.oasis.sys.service;
 
+import com.qinhu.oasis.common.constant.PostStatus;
 import com.qinhu.oasis.common.exception.BizException;
 import com.qinhu.oasis.common.i18n.I18nUtil;
 import com.qinhu.oasis.common.result.ResultCode;
+import com.qinhu.oasis.interpreter.dto.InterpreterVO;
 import com.qinhu.oasis.interpreter.service.InterpreterService;
+import com.qinhu.oasis.restaurant.dto.RestaurantDetailVO;
 import com.qinhu.oasis.restaurant.service.RestaurantService;
 import com.qinhu.oasis.sys.dto.FavoriteReq;
 import com.qinhu.oasis.sys.entity.UserFavorite;
 import com.qinhu.oasis.sys.mapper.UserFavoriteMapper;
 import com.qinhu.oasis.sys.service.impl.FavoriteServiceImpl;
+import com.qinhu.oasis.tourism.dto.ScenicSpotDetailVO;
 import com.qinhu.oasis.tourism.service.ScenicSpotService;
+import com.qinhu.oasis.ugc.entity.UgcPost;
 import com.qinhu.oasis.ugc.mapper.UgcPostMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -29,7 +34,6 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -81,6 +85,29 @@ class FavoriteServiceImplTest {
         return r;
     }
 
+    private void stubValidTarget(String type, Long targetId) {
+        switch (type) {
+            case "restaurant":
+                when(restaurantService.getById(targetId)).thenReturn(new RestaurantDetailVO());
+                break;
+            case "interpreter":
+                when(interpreterService.getInterpreterDetail(targetId)).thenReturn(new InterpreterVO());
+                break;
+            case "scenic":
+                when(scenicSpotService.getScenicSpotDetail(targetId)).thenReturn(new ScenicSpotDetailVO());
+                break;
+            case "travel_guide":
+                UgcPost post = new UgcPost();
+                post.setId(targetId);
+                post.setStatus(PostStatus.PUBLISHED);
+                post.setIsPrivate(0);
+                when(ugcPostMapper.selectEntityById(targetId)).thenReturn(post);
+                break;
+            default:
+                break;
+        }
+    }
+
     @Nested
     @DisplayName("添加收藏")
     class AddFavorite {
@@ -88,8 +115,9 @@ class FavoriteServiceImplTest {
         @Test
         @DisplayName("首次收藏：无历史记录时执行插入")
         void shouldInsertWhenNoPreviousRecord() {
+            stubValidTarget("restaurant", TARGET_ID);
             when(userFavoriteMapper.selectByUserAndTarget(USER_ID, "restaurant", TARGET_ID)).thenReturn(null);
-            when(userFavoriteMapper.restore(anyLong(), anyString(), anyLong(), any())).thenReturn(0);
+            when(userFavoriteMapper.restore(anyLong(), anyString(), anyLong())).thenReturn(0);
 
             favoriteService.addFavorite(USER_ID, req("restaurant", TARGET_ID));
 
@@ -99,12 +127,15 @@ class FavoriteServiceImplTest {
         @Test
         @DisplayName("重复收藏：已存在有效记录时抛出业务异常")
         void shouldRejectDuplicateFavorite() {
+            stubValidTarget("restaurant", TARGET_ID);
             UserFavorite existing = new UserFavorite();
             existing.setId(1L);
             when(userFavoriteMapper.selectByUserAndTarget(USER_ID, "restaurant", TARGET_ID)).thenReturn(existing);
 
             assertThatThrownBy(() -> favoriteService.addFavorite(USER_ID, req("restaurant", TARGET_ID)))
-                    .isInstanceOf(RuntimeException.class);
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getResultCode())
+                    .isEqualTo(ResultCode.FAVORITE_ALREADY_EXISTS);
 
             verify(userFavoriteMapper, never()).insert(any(UserFavorite.class));
         }
@@ -112,13 +143,14 @@ class FavoriteServiceImplTest {
         @Test
         @DisplayName("重新收藏：存在软删除记录时执行恢复而非新增")
         void shouldRestoreSoftDeletedFavorite() {
+            stubValidTarget("scenic", TARGET_ID);
             when(userFavoriteMapper.selectByUserAndTarget(USER_ID, "scenic", TARGET_ID)).thenReturn(null);
-            when(userFavoriteMapper.restore(anyLong(), anyString(), anyLong(), any())).thenReturn(1);
+            when(userFavoriteMapper.restore(anyLong(), anyString(), anyLong())).thenReturn(1);
 
             favoriteService.addFavorite(USER_ID, req("scenic", TARGET_ID));
 
             verify(userFavoriteMapper, never()).insert(any(UserFavorite.class));
-            verify(userFavoriteMapper).restore(anyLong(), anyString(), anyLong(), any());
+            verify(userFavoriteMapper).restore(USER_ID, "scenic", TARGET_ID);
         }
 
         @ParameterizedTest
@@ -129,15 +161,68 @@ class FavoriteServiceImplTest {
                     .isInstanceOf(BizException.class);
 
             verify(userFavoriteMapper, never()).insert(any(UserFavorite.class));
-            verify(userFavoriteMapper, never()).restore(anyLong(), anyString(), anyLong(), any());
+            verify(userFavoriteMapper, never()).restore(anyLong(), anyString(), anyLong());
+        }
+
+        @Test
+        @DisplayName("targetId 为空时返回参数错误")
+        void shouldRejectNullTargetId() {
+            assertThatThrownBy(() -> favoriteService.addFavorite(USER_ID, req("restaurant", null)))
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getResultCode())
+                    .isEqualTo(ResultCode.PARAM_ERROR);
+
+            verify(userFavoriteMapper, never()).insert(any(UserFavorite.class));
+        }
+
+        @Test
+        @DisplayName("目标不存在时拒绝收藏")
+        void shouldRejectMissingTarget() {
+            when(restaurantService.getById(TARGET_ID)).thenReturn(null);
+
+            assertThatThrownBy(() -> favoriteService.addFavorite(USER_ID, req("restaurant", TARGET_ID)))
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getResultCode())
+                    .isEqualTo(ResultCode.NOT_FOUND);
+
+            verify(userFavoriteMapper, never()).insert(any(UserFavorite.class));
+        }
+
+        @Test
+        @DisplayName("未发布或私密攻略不可收藏")
+        void shouldRejectPrivateOrUnpublishedGuide() {
+            UgcPost privatePost = new UgcPost();
+            privatePost.setId(TARGET_ID);
+            privatePost.setStatus(PostStatus.PUBLISHED);
+            privatePost.setIsPrivate(1);
+            when(ugcPostMapper.selectEntityById(TARGET_ID)).thenReturn(privatePost);
+
+            assertThatThrownBy(() -> favoriteService.addFavorite(USER_ID, req("travel_guide", TARGET_ID)))
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getResultCode())
+                    .isEqualTo(ResultCode.NOT_FOUND);
+
+            UgcPost reviewing = new UgcPost();
+            reviewing.setId(TARGET_ID);
+            reviewing.setStatus(PostStatus.REVIEWING);
+            reviewing.setIsPrivate(0);
+            when(ugcPostMapper.selectEntityById(TARGET_ID)).thenReturn(reviewing);
+
+            assertThatThrownBy(() -> favoriteService.addFavorite(USER_ID, req("travel_guide", TARGET_ID)))
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getResultCode())
+                    .isEqualTo(ResultCode.NOT_FOUND);
+
+            verify(userFavoriteMapper, never()).insert(any(UserFavorite.class));
         }
 
         @ParameterizedTest
         @DisplayName("四种合法 targetType 均可正常收藏")
         @ValueSource(strings = {"restaurant", "interpreter", "scenic", "travel_guide"})
         void shouldAcceptAllSupportedTargetTypes(String type) {
+            stubValidTarget(type, TARGET_ID);
             when(userFavoriteMapper.selectByUserAndTarget(USER_ID, type, TARGET_ID)).thenReturn(null);
-            when(userFavoriteMapper.restore(anyLong(), anyString(), anyLong(), any())).thenReturn(0);
+            when(userFavoriteMapper.restore(anyLong(), anyString(), anyLong())).thenReturn(0);
 
             favoriteService.addFavorite(USER_ID, req(type, TARGET_ID));
 

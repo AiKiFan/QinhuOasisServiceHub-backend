@@ -61,6 +61,7 @@ public enum ResultCode {
  PARKING_STOCK_EMPTY(4001, "parking.stock.empty"),
  PARKING_TIME_CONFLICT(4002, "parking.time.conflict"),
  PARKING_VEHICLE_DUPLICATE(4003, "parking.vehicle.duplicate"),
+ PARKING_RATE_NOT_CONFIGURED(4004, "parking.rate.not.configured"),
 
  // 收藏域
  FAVORITE_TYPE_INVALID(7001, "favorite.type.invalid"),
@@ -69,6 +70,7 @@ public enum ResultCode {
  // 内容域
  POST_NOT_EXIST(5001, "post.not.exist"),
  ALREADY_LIKED(5002, "like.already"),
+ POST_STATUS_INVALID(5003, "post.status.invalid"),
 
  // 文件域
  FILE_UPLOAD_FAIL(6001, "file.upload.fail"),
@@ -81,7 +83,10 @@ public enum ResultCode {
  ORDER_DUPLICATE_BOOKING(8003, "order.duplicate.booking"),
 
  // 线下转账收款
- PAYMENT_ALREADY_CONFIRMED(9001, "payment.already.confirmed");
+ PAYMENT_ALREADY_CONFIRMED(9001, "payment.already.confirmed"),
+
+ // 投诉建议
+ FEEDBACK_STATUS_INVALID(9101, "feedback.status.invalid");
 
  private final int code;
  /** i18n 消息 key，由 I18nUtil 解析为对应语言文本 */

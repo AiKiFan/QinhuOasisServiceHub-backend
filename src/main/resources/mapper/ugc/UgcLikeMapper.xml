@@ -18,6 +18,11 @@
         VALUES (#{userId}, #{targetId}, #{targetType})
     </insert>
 
+    <insert id="insertIgnore" useGeneratedKeys="true" keyProperty="id">
+        INSERT IGNORE INTO ugc_like (user_id, target_id, target_type)
+        VALUES (#{userId}, #{targetId}, #{targetType})
+    </insert>
+
     <delete id="delete">
         DELETE FROM ugc_like
         WHERE user_id    = #{userId}

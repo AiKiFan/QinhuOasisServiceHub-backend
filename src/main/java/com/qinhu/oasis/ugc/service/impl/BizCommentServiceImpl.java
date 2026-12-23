@@ -409,12 +409,13 @@ public class BizCommentServiceImpl implements BizCommentService {
         if (comment == null || !userId.equals(comment.getUserId())) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
+        int removedReplies = 0;
         if (comment.getParentId() == null) {
-            bizCommentMapper.deleteRepliesByParent(commentId, userId);
+            removedReplies = bizCommentMapper.deleteRepliesByParent(commentId, userId);
         }
         if (bizCommentMapper.softDeleteByUser(commentId, userId) <= 0) {
             throw new BizException(ResultCode.FORBIDDEN, i18nUtil.msg(ResultCode.FORBIDDEN));
         }
-        ugcPostMapper.decrementCommentCount(comment.getTargetId());
+        ugcPostMapper.decrementCommentCountBy(comment.getTargetId(), 1 + removedReplies);
     }
 }

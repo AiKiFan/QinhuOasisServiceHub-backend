@@ -20,7 +20,7 @@ public class UserFavorite {
     private String targetType;
     /** 收藏对象ID */
     private Long targetId;
-    /** 收藏夹ID（可选） */
+    /** 收藏夹ID（历史字段，当前无收藏夹功能，固定为 null） */
     private Long folderId;
     private LocalDateTime createTime;
     /** 软删除标记：0-正常 1-已删除 */
