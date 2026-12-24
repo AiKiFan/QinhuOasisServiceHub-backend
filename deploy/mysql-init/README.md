@@ -30,8 +30,4 @@ docker exec -i qinhu-mysql mysql -uroot -p"$MYSQL_ROOT_PASSWORD" qinhu_oasis < b
 ## 注意
 
 - 本目录下的 `*.sql` 含账号密码哈希与个人信息，**已加入 .gitignore，不要提交**
-- 开发库原有一份 8 月的旧导出 `qinhu_oasis.sql`，缺少后续全部结构变更
-  （`token_version`、`active_flag` 生成列、`contact_phone` 等），**不能直接用**，
-  请以当前开发库的导出为准
-- 结构变更后若需要增量脚本，见
-  `QinhuOasisServiceHub-backend/src/test/resources/db/` 下的幂等脚本
+- 结构变更后若需要增量脚本，见 `deploy/sql-migrations/` 目录及其中 README 说明
