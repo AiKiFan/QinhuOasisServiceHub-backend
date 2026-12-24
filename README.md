@@ -19,7 +19,7 @@
 
 ## 1. 项目简介
 
-沁湖驿站后端是面向智慧景区服务场景的 RESTful API 项目，为 H5、uni-app 小程序等前端提供统一的数据接口。当前代码覆盖游客端、译员端和管理员端三类角色，核心能力包括账号认证、景点与餐厅展示、译员申请与预约、智慧停车、投诉建议、攻略内容发布与审核、收藏评论、文件上传、天气查询和后台管理。
+沁湖驿站后端是面向智慧景区服务场景的 RESTful API 项目，为 H5、uni-app 小程序等前端提供统一的数据接口。当前代码覆盖游客端、译员端和管理员端三类角色，核心能力包括账号认证与邮箱验证码找回密码、景点与餐厅展示、译员申请与预约、译员订单自动流转与取消协商、译员评价、智慧停车、投诉建议、攻略内容发布与审核、收藏评论、文件上传、天气查询和后台管理。
 
 项目基础路径为：
 
@@ -43,17 +43,18 @@ http://localhost:8080/api
 
 | 模块 | 当前实现 |
 | --- | --- |
-| 用户认证 | 注册、登录、JWT 鉴权、当前用户信息查询与修改 |
+| 用户认证 | 注册、登录、JWT 鉴权、当前用户信息查询与修改、修改密码、邮箱验证码、忘记密码重置；密码使用 Argon2id 哈希，登录失败按账号与 IP 限流 |
 | 角色权限 | 支持游客、学生译员、管理员；后台接口通过角色校验保护 |
 | 国际化 | 根据 `Accept-Language` 解析中英文环境，返回对应业务文案与展示字段 |
 | 景点服务 | 景点列表、详情、后台新增/编辑/删除/上下架，中英文字段展示 |
-| 餐厅服务 | 餐厅列表、分类筛选、详情、热度排行、后台 CRUD，中英文名称展示；热度分按贝叶斯平均 + 评论数加权计算 |
-| 译员服务 | 译员资料申请、证件上传、后台审核/编辑、审核通过后联动角色升级 |
-| 译员订单 | 预约下单、接单、拒单、取消、完成、我的订单、收到的订单、订单详情 |
+| 餐厅服务 | 餐厅列表、分类/标签筛选、详情、热度排行、后台 CRUD，中英文名称展示；热度分按贝叶斯平均 + 评论数加权计算 |
+| 译员服务 | 译员资料申请、证件上传、待审核资料修改、后台审核/编辑、审核通过后联动角色升级；列表展示评分、评价数与已完成订单数 |
+| 译员订单 | 预约下单（幂等）、接单、拒单、分阶段取消与取消协商、完成、线下收款确认、我的订单、收到的订单、订单详情；支持定时自动超时取消、自动开始和自动完成 |
+| 译员评价 | 已完成订单支持游客评价译员，评价可修改；评分和评价数按有效评价重算，已完成订单经协商取消后历史评价失效且不计分 |
 | 智慧停车 | 停车区域、车位列表、车位预约、车牌占用校验、离场结算与计费 |
 | 投诉建议 | 游客提交图文反馈、我的反馈、补充回复、关闭/确认解决、后台回复处理 |
 | 攻略内容 | 官方攻略、游客攻略、动态内容；支持发布、编辑、图片管理、点赞、评论与楼层回复、收藏、公开/私密、审核与下架 |
-| 收藏评论 | 对景点、餐厅、译员、攻略（`travel_guide`）进行收藏；评论按目标类型评价餐厅或译员，攻略评论支持两级回复 |
+| 收藏评论 | 对景点、餐厅、译员、攻略（`travel_guide`）进行收藏；评论按目标类型评价餐厅、攻略或译员订单，攻略评论支持两级回复 |
 | 文件上传 | 图片上传至 MinIO，不同业务使用不同 Bucket 进行隔离 |
 | 系统工具 | 图片清理、图片 URL 刷新、默认管理员初始化、Redis 基础数据初始化 |
 | 天气查询 | 和风天气（JWT 鉴权），聚合实时天气与 3 日预报；30 分钟缓存，第三方异常时回退到 24 小时内最近一次真实数据，仍失败才返回兜底数据 |
@@ -70,10 +71,11 @@ http://localhost:8080/api
 | 数据库 | MySQL | Connector/J Runtime |
 | 缓存 | Spring Data Redis | 用于排行榜、天气缓存、审核配置、分布式锁 |
 | 对象存储 | MinIO Java SDK | 8.5.9 |
-| 认证 | JJWT | 0.12.5，HS256 Token |
+| 认证 | JJWT | 0.12.5，HS256 Token；密码使用 Argon2id 哈希 |
 | 工具库 | Hutool | 5.8.26 |
 | 参数校验 | Hibernate Validator | Spring Boot Validation |
 | 构建工具 | Maven | 使用 `spring-boot-maven-plugin` 打包 |
+| 部署 | Docker / Docker Compose | 前后端镜像与 MySQL、Redis、MinIO、Nginx 网关编排在 `deploy/` |
 | 辅助 | Lombok | 简化实体、DTO、构造器代码 |
 
 ---
@@ -95,9 +97,15 @@ QinhuOasisServiceHub-backend
 │   ├── i18n                   # 国际化消息资源
 │   ├── application.yml        # 通用配置
 │   └── application-local.yml.example
-├── qinhu_oasis.sql            # 数据库导出文件
-├── qinhu_oasis_info_basic.sql # 基础数据导出文件
-└── qinhu_oasis_info_struct.sql# 表结构导出文件
+├── deploy
+│   ├── mysql-init/01-init.sql     # 唯一全量初始化 SQL（部署时首次建库用）
+│   ├── sql-migrations/            # 历史增量迁移与数据回填脚本
+│   ├── nginx/                     # 网关 Nginx 配置
+│   ├── docker-compose.yml         # 六服务容器编排
+│   └── README.md                  # 部署与运维说明
+├── scripts
+│   ├── init-test-db.sh            # 重建 qinhu_oasis_test 测试库
+│   └── MigratePasswordsToArgon2.java
 ```
 
 各业务模块基本保持 `controller / service / service.impl / mapper / entity / dto / vo` 分层，业务异常通过统一异常处理器返回结构化错误信息。
@@ -131,6 +139,9 @@ QinhuOasisServiceHub-backend
 | `weather:last:{lon},{lat}` | 最近一次成功获取的真实天气，保留 24 小时，作为外部 API 故障时的兜底 |
 | `guide:review:enabled` | 游客攻略审核开关，默认开启 |
 | `parking:lock:spot:{spotId}` | 停车位预约分布式锁，使用 `setIfAbsent` 防止同一车位并发预约 |
+| `login:fail:user:{username}` / `login:fail:ip:{ip}` | 登录失败次数限流计数 |
+| `verify:code:*` / `verify:cooldown:*` / `verify:attempt:*` | 邮箱验证码、发送冷却与校验次数限制 |
+| `idem:*` | 预约等幂等接口的一次性令牌，由 `Idempotency-Key` 请求头触发 |
 
 注意：当前智慧停车模块不是 Redis Lua 扣库存模型，而是以数据库车位状态为准，配合 Redis 分布式锁完成车位级预约保护。
 
@@ -196,6 +207,18 @@ sort_score = bayesian × 20 + log10(评论数 + 1) × 10
 
 攻略评论为两级结构：`biz_comment.parent_id` 指向所属的根评论，查询时一次取出各根评论下的回复并挂载到 `replies`。用户只能删除自己的评论（软删除）；删除自己的根评论时，自己在该评论下的回复一并软删除，他人的回复不受影响。
 
+### 5.8 译员订单生命周期与评价
+
+译员订单的状态流转为：待接单（0）→ 待服务（1）→ 进行中（2）→ 已完成（3）；取消为 4，取消协商挂起为 7。
+
+- 预约下单至少提前一天，金额按译员时薪 × 服务小时数计算；下单接口支持 `Idempotency-Key` 幂等令牌，避免连点或重试生成重复订单。
+- `InterpreterOrderLifecycleTask` 每分钟按数据库时钟推进订单：待接单超过默认 24 小时或已到服务开始时间则自动取消；到服务开始时间自动进入进行中；超过服务结束时间自动完成。
+- 待接单订单双方可直接取消；待服务订单距开始时间不少于 12 小时可直接取消；不足 12 小时或进行中订单需进入取消协商，由对方同意后取消，拒绝或撤回则恢复原状态。已完成订单不再允许新发起取消。
+- 所有状态变更均使用带原状态条件的更新语句，手动完成、自动完成、接单、取消等并发操作只有实际更新成功的一方才生效；已完成订单协商同意取消时会扣减译员的已完成订单数并重算评分。
+- 译员接单后才向订单双方下发联系方式。项目未接入微信支付，双方线下转账后由译员调用确认收款接口；`app.payment.mock-enabled` 默认关闭，仅演示环境可开启模拟支付。
+- 订单首次完成后累加译员档案的 `total_orders`；评价提交或修改后按有效一级评价重算译员 `rating` 与 `review_count`。评分与取消协商通过锁定译员档案行串行化，避免并发覆盖。
+- 历史已完成订单可通过 `deploy/sql-migrations/interpreter-total-orders-backfill.sql` 重算 `total_orders`。
+
 ---
 
 ## 6. 接口概览
@@ -208,8 +231,11 @@ sort_score = bayesian × 20 + log10(评论数 + 1) × 10
 | --- | --- | --- |
 | POST | `/auth/register` | 用户注册 |
 | POST | `/auth/login` | 用户登录 |
+| POST | `/auth/verify-code` | 发送邮箱验证码（找回密码/改密） |
+| POST | `/auth/reset-password` | 邮箱验证码重置密码 |
 | GET | `/users/me` | 当前用户信息 |
 | PUT | `/users/me` | 修改当前用户信息 |
+| POST | `/users/me/password` | 已登录修改密码 |
 | POST | `/sys/admin/cleanup/images` | 管理员清理无效图片 |
 | POST | `/sys/admin/refresh-images` | 管理员刷新图片 URL |
 | GET | `/weather/now` | 查询实时天气与 3 日预报 |
@@ -251,14 +277,18 @@ sort_score = bayesian × 20 + log10(评论数 + 1) × 10
 | GET | `/admin/interpreter-profiles` | 后台译员资料列表 |
 | POST | `/admin/interpreter-profiles/{id}` | 后台编辑译员资料 |
 | POST | `/admin/interpreter-profiles/{id}/review` | 后台审核译员申请 |
-| POST | `/interpreter-orders` | 创建译员预约订单 |
+| POST | `/interpreter-orders` | 创建译员预约订单（支持幂等令牌） |
 | GET | `/interpreter-orders/mine` | 我的预约订单 |
-| GET | `/interpreter-orders/received` | 译员收到的订单 |
+| GET | `/interpreter-orders/received` | 译员收到的订单（可按状态筛选） |
 | GET | `/interpreter-orders/{id}` | 订单详情 |
 | POST | `/interpreter-orders/{id}/accept` | 接单 |
 | POST | `/interpreter-orders/{id}/reject` | 拒单 |
-| POST | `/interpreter-orders/{id}/cancel` | 取消订单 |
-| POST | `/interpreter-orders/{id}/complete` | 完成订单 |
+| POST | `/interpreter-orders/{id}/cancel` | 取消订单或发起取消协商 |
+| POST | `/interpreter-orders/{id}/cancel-request/respond` | 同意/拒绝取消申请 |
+| POST | `/interpreter-orders/{id}/cancel-request/withdraw` | 撤回取消申请 |
+| POST | `/interpreter-orders/{id}/complete` | 游客确认完成或译员完成服务 |
+| POST | `/interpreter-orders/{id}/confirm-payment` | 译员确认已收到线下转账 |
+| POST | `/interpreter-orders/{id}/mock-pay` | 模拟支付（默认关闭，仅演示） |
 
 ### 6.4 停车、反馈、攻略
 
@@ -349,10 +379,8 @@ jwt:
 
 4. 初始化数据库：
 
-- 全新数据库可按需导入后端目录下的 SQL 导出文件。
-- 已有数据库不建议直接执行整库导出覆盖；如只需要补齐攻略模块字段与演示数据，可参考项目根目录下的增量 SQL：
-  - `2026-08-30-guide-module-increment.sql`
-  - `2026-08-30-guide-module-demo-data.sql`
+- 全新数据库直接导入 `deploy/mysql-init/01-init.sql`，已包含完整表结构与初始化数据。
+- 已有数据库不要直接覆盖整库导出；需要升级旧版本时，按 `deploy/sql-migrations/README.md` 的顺序执行对应增量脚本。
 
 5. 启动 Redis 与 MinIO，并确认 MinIO Bucket 已创建且访问策略符合当前部署方式。
 
@@ -393,15 +421,13 @@ mvn test
 mvn verify
 ```
 
-覆盖范围：
+覆盖范围（当前共 38 个单元测试类、11 个集成测试类）：
 
-- **单元测试**（77 个）：`JwtUtil`（签发/解析/过期/篡改/换密钥伪造）、`LoginUser`（ThreadLocal 隔离与清理防串号）、`SysUserService`（注册/登录/禁用/软删除/资料更新）、`FavoriteService`（类型白名单、分页、软删除恢复）、`ParkingService`（预约并发兜底、结算计费、超时车位仍可结算、防重复结算）、`InterpreterService`（接单/拒单/取消/完成的状态并发兜底）。
-- **集成测试**（24 个）：
-  - `ParkingConcurrencyIT`：连真实 MySQL，15 个线程同时调用真实 `bookSpot` 抢同一车位，断言仅 1 个成功、且失败请求的订单确实被事务回滚（`biz_order` 只留 1 条）；同时验证条件更新语句本身的原子性，以及 `status=2` 超时车位仍可结算。
-  - `SmokeIT`：走通「注册 → 登录 → 带 Token 访问受保护接口」主链路，并逐一验证景点、餐厅、停车、译员、攻略、收藏等公开接口与国际化、越界分页、无效 Token 等边界。
+- **单元测试**：覆盖 `JwtUtil` 与 Token 版本、`LoginUser` 与鉴权拦截器、注册登录与密码/邮箱验证码/登录限流、收藏与分页、停车预约结算并发与隐私、景点与攻略、评论与评分重算、译员订单生命周期/取消协商/完成计数/联系方式可见性、幂等拦截、国际化资源与环境异常处理等。
+- **集成测试**：覆盖真实 MySQL/Redis 下的重复预约与并发抢车位、停车订单结算与车位隐私、译员订单生命周期与详情、译员评价并发与评分重算、已完成订单数维护、搜索分页，以及 `SmokeIT` 注册 → 登录 → 受保护接口与公开接口主链路。
 
-> 测试库结构与开发库必须保持一致。曾因 `ugc_post.is_private` 增量字段未同步导致 `/posts` 接口 500，
-> 该字段已由 `scripts/init-test-db.sh` 通过增量 SQL 一并应用，请勿绕过脚本手工建库。
+> 测试库结构与开发库必须保持一致。`scripts/init-test-db.sh` 会重建 `qinhu_oasis_test` 并直接导入
+> `deploy/mysql-init/01-init.sql`，该文件已包含全部最新结构和历史兼容修复，请勿绕过脚本手工建库。
 
 ### 7.5 默认管理员
 
@@ -423,4 +449,5 @@ password: Admin@123456
 - 新增需要鉴权的接口时，应明确游客、译员、管理员的访问边界。
 - 新增中英文展示字段时，需要同步考虑 `Accept-Language` 下的返回效果。
 - 新增图片字段时，需要同步考虑 MinIO Bucket、图片清理、图片刷新和前端 `SafeImage` 兼容逻辑。
-- 已有数据库开发时优先使用增量 SQL，避免直接覆盖 Navicat 导出的整库文件。
+- 全新数据库使用 `deploy/mysql-init/01-init.sql`；已有数据库升级按 `deploy/sql-migrations/README.md` 选择对应增量脚本，避免直接覆盖整库导出。
+- 容器化部署、服务器配置与运维命令见 [deploy/README.md](deploy/README.md)。
