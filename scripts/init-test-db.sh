@@ -21,9 +21,8 @@ TEST_DB="${TEST_DB:-qinhu_oasis_test}"
 # 后端项目根目录（脚本位于 <root>/scripts/ 下）
 BACKEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# 表结构来源：全量结构 + 后续模块增量
-STRUCT_SQL="$BACKEND_DIR/qinhu_oasis_info_struct.sql"
-INCREMENT_SQL="$BACKEND_DIR/src/test/resources/db/guide-module-increment.sql"
+# 表结构来源：部署用全量初始化 SQL（已包含全部历史增量结构）
+STRUCT_SQL="$BACKEND_DIR/deploy/mysql-init/01-init.sql"
 
 mysql_exec() {
   mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASSWORD" "$@" 2>/dev/null
@@ -32,13 +31,8 @@ mysql_exec() {
 echo "==> 重建测试库 $TEST_DB"
 mysql_exec -e "DROP DATABASE IF EXISTS \`$TEST_DB\`; CREATE DATABASE \`$TEST_DB\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
-echo "==> 导入基础表结构 $(basename "$STRUCT_SQL")"
+echo "==> 导入全量初始化 SQL $(basename "$STRUCT_SQL")"
 mysql_exec "$TEST_DB" < "$STRUCT_SQL"
-
-if [ -f "$INCREMENT_SQL" ]; then
-  echo "==> 应用增量结构 $(basename "$INCREMENT_SQL")"
-  mysql_exec "$TEST_DB" < "$INCREMENT_SQL"
-fi
 
 TABLE_COUNT=$(mysql_exec -N "$TEST_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$TEST_DB';")
 echo "==> 完成，测试库现有 $TABLE_COUNT 张表"

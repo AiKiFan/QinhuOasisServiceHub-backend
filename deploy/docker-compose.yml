@@ -108,7 +108,7 @@ services:
       args:
         # 国内服务器构建时在 .env 填阿里云镜像，显著提速
         MAVEN_MIRROR: ${MAVEN_MIRROR:-}
-    image: qinhu-oasis-backend:latest
+    image: qinhu-oasis-backend:1.0.0
     container_name: qinhu-backend
     restart: unless-stopped
     depends_on:
@@ -167,7 +167,7 @@ services:
         VITE_MINIO_BASE_URL: ${MINIO_PUBLIC_ENDPOINT}
         # 国内服务器构建时在 .env 填淘宝镜像，显著提速
         NPM_REGISTRY: ${NPM_REGISTRY:-}
-    image: qinhu-oasis-frontend:latest
+    image: qinhu-oasis-frontend:1.0.0
     container_name: qinhu-frontend
     restart: unless-stopped
     depends_on:
